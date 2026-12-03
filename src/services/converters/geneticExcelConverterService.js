@@ -67,6 +67,22 @@ function isProfileTable(sources) {
   return sources.every(source => !source.sourceFormat);
 }
 
+function originalCallText(cell) {
+  return cell.hard ? (cell.unresolvedFormula ?? cell.rawValue) : cell.alleles.join(',');
+}
+
+function captureUnresolvedCalls(result, objects) {
+  const callsByProfile = new Map();
+  const conflicts = new Set(result.conflicts.filter(issue => issue.hard).map(issue => issue.id));
+  for (const [key, object] of objects) for (const [locus, variants] of object.variants) {
+    if (!variants.some(cell => cell.hard) && !conflicts.has(`merge:${key}:${locus}`)) continue;
+    if (!callsByProfile.has(key)) callsByProfile.set(key, new Map());
+    const text = [...new Set(variants.map(originalCallText).filter(Boolean))].join(' / ');
+    callsByProfile.get(key).set(locus, { alleles: [], text, needsReview: true });
+  }
+  return callsByProfile;
+}
+
 function captureDuplicateRows(result, objects) {
   const rowsBySource = new Map(), invalidTransferLoci = new Map();
   for (const issue of result.issues) {
@@ -80,7 +96,8 @@ function captureDuplicateRows(result, objects) {
     if (profile.transfer) {
       for (const locus of source.sourceLoci) {
         const alleles = profile.strData[locus] || [];
-        row.calls.set(locus, { alleles: invalidTransferLoci.get(profile.key)?.has(locus) ? [] : alleles, text: alleles.join(',') });
+        const needsReview = invalidTransferLoci.get(profile.key)?.has(locus) === true;
+        row.calls.set(locus, { alleles: needsReview ? [] : alleles, text: alleles.join(','), needsReview });
       }
     } else {
       rowsBySource.set(`${source.fileId}:${source.sheet}:${source.row}`, row);
@@ -94,11 +111,11 @@ function captureDuplicateRows(result, objects) {
       // a different physical TXT line for each locus in that row.
       const row = rowsBySource.get(cell.id.slice(0, cell.id.lastIndexOf(':')));
       if (!row) continue;
-      const text = cell.hard ? cell.rawValue : cell.alleles.join(',');
+      const text = originalCallText(cell);
       const previous = row.calls.get(locus);
-      if (!previous?.text) row.calls.set(locus, { alleles: cell.hard ? [] : cell.alleles, text });
-      else if (text && text !== previous.text) row.calls.set(locus, { alleles: [], text: `${previous.text} / ${text}` });
-      else if (cell.hard) previous.alleles = [];
+      if (!previous?.text) row.calls.set(locus, { alleles: cell.hard ? [] : cell.alleles, text, needsReview: cell.hard });
+      else if (text && text !== previous.text) row.calls.set(locus, { alleles: [], text: `${previous.text} / ${text}`, needsReview: true });
+      else if (cell.hard) Object.assign(previous, { alleles: [], needsReview: true });
     }
   }
   return groups;
@@ -187,7 +204,8 @@ class GeneticExcelConverterService {
     };
   }
 
-  convert(files, options = {}, panels = [], referenceService = null, onlyProfileKeys = null, captureDuplicates = false) {
+  convert(files, options = {}, panels = [], referenceService = null, onlyProfileKeys = null,
+    { captureDuplicates = false, preserveErrors = false } = {}) {
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new ConversionError('Выберите от 1 до 100 файлов Excel или GeneMapper TXT.');
     if (files.some(file => !Buffer.isBuffer(file?.buffer))) throw new ConversionError('Некорректные файлы.');
     if (files.reduce((sum, file) => sum + file.buffer.length, 0) > 50 * 1024 * 1024) throw new ConversionError('Общий размер файлов превышает 50 МиБ.');
@@ -293,7 +311,7 @@ class GeneticExcelConverterService {
       info.columns = headers.map((value, index) => ({ index, letter: XLSX.utils.encode_col(index), header: String(value ?? ''), locus: this.detector.getCanonicalLocusName(value), ignored: false }));
       if (!Number.isInteger(info.objectColumn) || info.objectColumn < 0 || info.objectColumn >= headers.length) { issue({ ...base, sourceSheet: info.sheet, sourceRow: info.headerRow, id: `${fileId}:object`, code: 'SELECT_OBJECT', status: 'NEEDS_REVIEW', reason: 'Выберите колонку полного номера объекта; значения колонок-кандидатов различаются либо колонка не найдена.' }); continue; }
       info.objectHeader = String(headers[info.objectColumn] ?? '');
-      const mapped = [];
+      const mapped = [], unmappedForExport = [];
       for (const column of info.columns) {
         if (column.index === info.objectColumn) continue;
         if (isAssignedNumberHeader(column.header)) { column.ignored = true; continue; }
@@ -309,6 +327,8 @@ class GeneticExcelConverterService {
         if (!column.locus) {
           column.suggestions = sourceDetector.suggestLoci(column.header);
           issue({ ...base, sourceSheet: info.sheet, sourceRow: info.headerRow, id: `${fileId}:column:${column.index}`, column: column.index, code: ngs ? 'NGS_UNKNOWN_LOCUS' : 'UNKNOWN_LOCUS', status: 'ERROR', rawValue: column.header, reason: 'Неизвестный столбец: сопоставьте с локусом или явно игнорируйте.', suggestions: column.suggestions });
+          if (preserveErrors && !ngs) unmappedForExport.push({ ...column,
+            locus: `Исходный столбец ${column.letter}${column.header ? `: ${column.header}` : ''}` });
           continue;
         }
         mapped.push(column);
@@ -316,6 +336,7 @@ class GeneticExcelConverterService {
       for (const [column, choice] of Object.entries(settings.columns || {})) issue({ ...base, sourceSheet: info.sheet, sourceRow: info.headerRow, id: `${fileId}:mapping:${column}`, code: 'COLUMN_DECISION', status: 'AUTO_FIXED', rawValue: headers[Number(column)] || '', normalizedValue: choice.ignore ? 'Игнорировать' : choice.locus || '', reason: 'Явное решение о колонке источника.', userDecision: choice });
       info.sourceLoci = [...new Set(mapped.map(column => column.locus))];
       if (info.sourceLoci.length < 3) { issue({ ...base, sourceSheet: info.sheet, id: `${fileId}:loci`, code: 'INSUFFICIENT_LOCI', status: 'ERROR', reason: 'В источнике нужно минимум три распознанных локуса.' }); continue; }
+      if (unmappedForExport.length) info.unmappedExportLoci = unmappedForExport.map(column => column.locus);
       info.panelCandidates = sourceDetector.panelCandidates(info.sourceLoci, panels);
       if (ngs) info.panelCandidates.push(...panels.filter(panel => !info.panelCandidates.some(candidate => candidate.id === panel.id)).map(panel => ({ id: panel.id, name: panel.name, matches: 0, expected: panel.lociOrder.length, missing: panel.lociOrder, extra: info.sourceLoci, score: 0, exact: false })));
       const exact = info.panelCandidates.filter(panel => panel.exact);
@@ -354,7 +375,8 @@ class GeneticExcelConverterService {
         if (onlyProfileKeys && !onlyProfileKeys.has(key)) continue;
         const source = { ...base, sourceSheet: info.sheet, sourceRow: index + 1, objectNumber,
           ...(geneRow ? { geneMapperSampleName: geneRow.sample.sampleName } : ngs ? {} : { profileKey: key }) };
-        if (years.length > 1 || years.some(value => !validYear(value))) {
+        const invalidSourceYear = years.length > 1 || years.some(value => !validYear(value));
+        if (invalidSourceYear) {
           issue({ ...source, id: `${rowId}:year`, code: 'INVALID_SOURCE_YEAR', status: 'ERROR', reason: 'Проверьте год в исходной строке. Укажите один год от 1900 до 2100.' });
         }
         const rowPanelId = geneRow ? geneRow.sample.panelId : info.detectedPanelId;
@@ -372,6 +394,7 @@ class GeneticExcelConverterService {
         if (geneRow) object.emergency = geneRow.sample.emergency;
         if (rawObject !== objectNumber) { const entry = { ...source, id: objectId, rawValue: rawObject, normalizedValue: objectNumber, status: 'AUTO_FIXED', code: options.objects?.[objectId] != null ? 'OBJECT_DECISION' : 'OBJECT_NORMALIZED', hard: false, reason: options.objects?.[objectId] != null ? 'Полный номер объекта исправлен пользователем.' : 'Убраны лишние пробелы в полном номере объекта.', userDecision: options.objects?.[objectId] != null ? { value: objectNumber } : null }; issue(entry); object.audit.push(entry); }
         object.sources.push({ fileId, file: info.name, sheet: info.sheet, row: index + 1, headerRow: info.headerRow, objectColumn: info.objectColumn, sourceLoci: rowSourceLoci, detectedPanelId: rowPanelId,
+          ...(invalidSourceYear && preserveErrors ? { unresolvedYear: [...new Set(yearColumns.map(column => String(row[column] ?? '').trim()).filter(Boolean))].join(' / ') } : {}),
           ...(geneRow ? { sourceFormat: sourceDetector.GENEMAPPER_FORMAT, geneMapper: { sampleName: geneRow.sample.sampleName, panelNames: geneRow.sample.panelNames, sampleTypes: geneRow.sample.sampleTypes, reportRow: geneRow.reportRow } } : {}),
           ...(ngs ? { sourceFormat: sourceDetector.NGS_FORMAT, objectConfirmed: info.ngs.objectConfirmed, originalObjectSuggestion: info.ngs.suggestedObjectNumber, qcSummary: { resultRows: ngs.resultCount, detailRows: ngs.detailCount, needsReview: ngs.records.filter(record => record.qc.status === 'NEEDS_REVIEW').length } } : {}) });
         if (ngs) for (const column of info.columns.filter(column => column.ignored && column.index > 0)) {
@@ -380,6 +403,14 @@ class GeneticExcelConverterService {
         }
         rowSourceLoci.forEach(locus => object.sourceLoci.add(locus));
         if (rowPanelId) object.panelIds.add(rowPanelId);
+        for (const column of unmappedForExport) {
+          if (geneRow && !geneRow.records[column.index - 1]) continue;
+          const actualCell = sheet[XLSX.utils.encode_cell({ r: index, c: column.index })];
+          const rawValue = actualCell?.f && actualCell.v == null ? `=${actualCell.f}` : String(row[column.index] ?? '');
+          if (!object.variants.has(column.locus)) object.variants.set(column.locus, []);
+          object.variants.get(column.locus).push({ ...source, hard: true, rawValue, alleles: [],
+            id: `${fileId}:${info.sheet}:${index + 1}:${column.index}` });
+        }
         for (const column of mapped) {
           if (geneRow && !geneRow.records[column.index - 1]) continue;
           const locus = column.locus;
@@ -406,6 +437,7 @@ class GeneticExcelConverterService {
           }
           if (actualCell?.f && actualCell.v == null) Object.assign(cell, { status: 'ERROR', hard: true, code: 'FORMULA_WITHOUT_RESULT', reason: 'Формула не содержит сохранённого результата. Пересчитайте исходный файл или задайте значение вручную.' });
           if (decision && actualCell?.f && actualCell.v == null && !normalized.hard) Object.assign(cell, { status: normalized.status, hard: false, code: 'USER_DECISION', reason: 'Пользователь явно задал результат вместо формулы.' });
+          if (preserveErrors && cell.code === 'FORMULA_WITHOUT_RESULT') cell.unresolvedFormula = `=${actualCell.f}`;
           if (decision && !ngs && !options.cells?.[cellId] && decision === rule?.decision && typeof rule.bulkOperation === 'string') {
             const batches = result.bulkDecisions ||= Object.create(null);
             const stats = batches[rule.bulkOperation] ||= { matched: 0, accepted: 0, needsReview: 0, warnings: 0, specialWarnings: 0, value: cell.normalizedValue, mixedValues: false };
@@ -473,7 +505,8 @@ class GeneticExcelConverterService {
         strData[locus] = selected;
       }
       const populatedLoci = result.catalogLoci.filter(locus => strData[locus].length);
-      if (!populatedLoci.length && !(allowEmptyExcelProfiles && isProfileTable(object.sources))) {
+      if (!populatedLoci.length && !object.sources.every(source => source.geneMapper) &&
+          !(allowEmptyExcelProfiles && isProfileTable(object.sources))) {
         issue({ id: `empty:${key}`, profileKey: key, objectNumber: object.objectNumber, status: 'ERROR', code: 'EMPTY_PROFILE', reason: 'В объекте нет ни одного результата генотипирования.' });
       }
       if (object.panelIds.size > 1) { const entry = { id: `panels:${key}`, objectNumber: object.objectNumber, locus: '', sourceFile: '', sourceSheet: '', sourceRow: null, rawValue: '', normalizedValue: '', status: 'WARNING', code: 'MIXED_PANELS', hard: false, reason: 'Источники относятся к разным панелям; панель не назначена. При необходимости выберите её в обычной загрузке.' }; issue(entry); object.audit.push(entry); }
@@ -501,6 +534,7 @@ class GeneticExcelConverterService {
       insufficient: ambiguous.filter(item => !item.reference.suggestedValue || ['LOW', 'UNKNOWN'].includes(item.reference.confidence)).length };
     if (referenceService) result.referenceSets = referenceService.sets.map(({ index, values, ...set }) => set);
     if (captureDuplicates) result.duplicateGroups = captureDuplicateRows(result, objects);
+    if (preserveErrors) result.unresolvedCalls = captureUnresolvedCalls(result, objects);
     finalizeGeneMapper(result);
     return result;
   }

@@ -9,7 +9,10 @@ const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const argb = color => 'FF' + color.slice(1).toUpperCase();
 const lineNumber = source => source.geneMapper?.reportRow ?? source.row;
 
-function orderedEntries(profiles, groups, files) {
+const strDataFromCalls = calls => Object.fromEntries([...calls].map(([locus, call]) =>
+  [locus, call.alleles.length || !call.text ? call.alleles : [call.text]]));
+
+function orderedEntries(profiles, groups, files, unresolvedCalls) {
   const fileOrder = new Map(files.map((file, index) => [file.id, index]));
   const byKey = new Map(profiles.map(profile => [profile.key, profile]));
   const groupsByKey = new Map();
@@ -21,13 +24,16 @@ function orderedEntries(profiles, groups, files) {
   const seen = new Set();
   return sortProfilesByObjectNumber(profiles).flatMap(profile => {
     const group = groupsByKey.get(profile.key);
-    if (!group) return [{ profile }];
+    if (!group) {
+      const calls = unresolvedCalls?.get(profile.key);
+      const unresolvedYear = [...new Set(profile.sources.map(source => source.unresolvedYear).filter(Boolean))].join(' / ');
+      return [{ profile: calls ? { ...profile, strData: { ...profile.strData, ...strDataFromCalls(calls) } } : profile, calls, unresolvedYear }];
+    }
     if (seen.has(group)) return [];
     seen.add(group);
-    return group.map(({ profileKey, calls }, index) => ({
-      profile: { ...byKey.get(profileKey), strData: Object.fromEntries([...calls].map(([locus, call]) =>
-        [locus, call.alleles.length || !call.text ? call.alleles : [call.text]])) },
-      calls, reference: index ? group[0].calls : null
+    return group.map(({ profileKey, calls, source }, index) => ({
+      profile: { ...byKey.get(profileKey), strData: strDataFromCalls(calls) },
+      calls, unresolvedYear: source.unresolvedYear, repeated: true, reference: index ? group[0].calls : null
     }));
   });
 }
@@ -50,10 +56,11 @@ async function preserveSourceFormat(buffer, sourceFormat) {
   return archive.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
 
-async function createConverterHighlightedWorkbook({ profiles, groups, files, loci, importFormat, sourceFormat, hideEmptyLoci }) {
-  const entries = orderedEntries(profiles, groups, files);
+async function createConverterHighlightedWorkbook({ profiles, groups, files, loci, importFormat, sourceFormat, hideEmptyLoci, unresolvedCalls }) {
+  const entries = orderedEntries(profiles, groups, files, unresolvedCalls);
   const layout = getImportWorkbookLayout({ profiles: entries.map(entry => entry.profile), loci, importFormat, sourceFormat });
-  const { headers, exportLoci, metadataColumns, objectColumn } = layout;
+  const { headers, exportLoci, metadataColumns, objectColumn, yearColumn } = layout;
+  if (headers.length > 16384) throw new RangeError('Число столбцов превышает лимит Excel. Разделите выгрузку.');
   const populated = new Set();
   if (hideEmptyLoci) for (const { profile } of entries) {
     for (const [locus, alleles] of Object.entries(profile.strData)) if (!isMissingAllele(alleles.join(','))) populated.add(locus);
@@ -67,20 +74,27 @@ async function createConverterHighlightedWorkbook({ profiles, groups, files, loc
   header.fill = fill('FFE8EEF4');
   header.commit();
 
-  for (const { profile, calls, reference } of entries) {
-    const values = getImportWorkbookRow(profile, layout).map(value => String(value ?? ''));
+  for (const { profile, calls, repeated, reference, unresolvedYear } of entries) {
+    const values = getImportWorkbookRow(unresolvedYear ? { ...profile, year: unresolvedYear } : profile, layout)
+      .map(value => String(value ?? ''));
     if (values.some(value => value.length > 32767)) throw new RangeError('Значение превышает лимит ячейки Excel.');
     const row = sheet.addRow(values);
-    if (calls) {
+    if (unresolvedYear) row.getCell(yearColumn).fill = fill('FFFFD8B5');
+    if (repeated) {
       row.getCell(objectColumn).font = { bold: true };
       row.getCell(objectColumn).fill = fill(reference ? 'FFFFE7A8' : 'FFEAF2F8');
     }
-    if (reference) exportLoci.forEach((locus, index) => {
+    if (calls) exportLoci.forEach((locus, index) => {
       const call = calls.get(locus);
-      if (!call?.alleles.length) return;
+      if (!call) return;
+      const cell = row.getCell(metadataColumns + index + 1);
+      if (call.needsReview) {
+        cell.fill = fill('FFFFD8B5');
+        return;
+      }
+      if (!reference || !call.alleles.length) return;
       const comparison = getLocusComparisonPresentation({ referenceData: reference.get(locus)?.alleles, comparedData: call.alleles, locus });
       if (!comparison.backgroundColor) return;
-      const cell = row.getCell(metadataColumns + index + 1);
       cell.fill = fill(argb(comparison.backgroundColor));
       if (comparison.status === 'partial' && comparison.alleles.map(allele => allele.value).join(',') === cell.value) {
         cell.value = { richText: comparison.alleles.flatMap(({ value, matched }, alleleIndex) => [

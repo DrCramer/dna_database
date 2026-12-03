@@ -77,6 +77,30 @@ test('Обычная выгрузка GeneMapper сортирует профил
   assert.deepEqual(XLSX.utils.sheet_to_json(importBook.Sheets.Импорт).map(row => row.Объект), ['265-28', '265-29']);
 });
 
+test('Скачивание GeneMapper с замечаниями сохраняет образцы с недопустимыми аллелями', async () => {
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const files = [file([
+    ...basic(),
+    ...basic().map(record => ({ ...record, 'Sample Name': '265-28' })),
+    row('DYS391', ['10', '11'], { 'Sample Name': '265-28' })
+  ])];
+  const options = { lazyFiles: true };
+  const preview = await executeConverterJob({ files, options, operation: 'preview' });
+  const result = JSON.parse(Buffer.from(preview.bytes).toString('utf8'));
+  const fileId = result.files[0].id;
+  assert(result.issues.some(issue => issue.hard && issue.code === 'GENEMAPPER_HAPLOID_VALUES'));
+  const save = extra => executeConverterJob({ files, operation: 'export', options: { ...options, export: { fileId, ...extra } } });
+  const readRows = ({ bytes }) => XLSX.utils.sheet_to_json(XLSX.read(bytes, { type: 'buffer' }).Sheets.Импорт);
+  assert.deepEqual(readRows(await save({ preserveErrors: true })).map(record => [record.Объект, record.DYS391]), [
+    ['265-27', ''], ['265-28', '10,11']
+  ]);
+  assert.deepEqual(readRows(await save({ forImport: true, preserveErrors: true })).map(record => record.Объект), ['265-27']);
+  const selected = await save({ preserveErrors: true, profileSelection: {
+    fingerprint: result.selectionFingerprint, excludedIndices: [0]
+  } });
+  assert.deepEqual(readRows(selected).map(record => record.Объект), ['265-28']);
+});
+
 test('Выбор объектов GeneMapper действует для отдельного Excel и архива', async () => {
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const { parseFiles } = require('../src/services/workspace/importSourceService');
@@ -221,14 +245,46 @@ test('GeneMapper: контроли и лестницы исключаются; �
   records.push(...basic().map(record => ({ ...record, 'Sample Name': 'empty', 'Allele 1': '', 'Allele 2': '' })));
   records.push(row('TH01', ['7'], { 'Sample Name': 'unknown', 'Sample Type': 'Other' }));
   const source = file(records); const result = convert(source);
-  assert.deepEqual(output(result).profiles.map(profile => profile.objectNumber), ['265-27', 'PC-265-real']);
-  assert.equal(result.files[0].geneMapper.samples.find(sample => sample.sampleName === 'empty').reason, 'Образец без результатов генотипирования');
-  assert.equal(convert(source, { samples: { PC_Rt: { include: true } } }).preparedFiles[0].profiles, 3);
-  assert.equal(convert(source, { samples: { 'Allelic Ladder': { include: true } } }).preparedFiles[0].profiles, 2);
+  assert.deepEqual(output(result).profiles.map(profile => profile.objectNumber), ['265-27', 'PC-265-real', 'empty']);
+  assert.equal(result.files[0].geneMapper.samples.find(sample => sample.sampleName === 'empty').status, 'Без генотипа');
+  assert.equal(convert(source, { samples: { PC_Rt: { include: true } } }).preparedFiles[0].profiles, 4);
+  assert.equal(convert(source, { samples: { 'Allelic Ladder': { include: true } } }).preparedFiles[0].profiles, 3);
   const serviceMarker = convert(file([...basic(), row('Ladder-only-marker', ['12'], { 'Sample Name': 'Ladder', 'Sample Type': 'Allelic Ladder' })]));
   assert.equal(serviceMarker.preparedFiles[0].ready, true);
   assert(serviceMarker.issues.some(issue => issue.code === 'GENEMAPPER_SERVICE_MARKER'));
-  assert.equal(convert(file([row('TH01', []), row('TPOX', []), row('D21S11', [])])).preparedFiles[0].ready, false);
+  const emptyOnly = convert(file([row('TH01', []), row('TPOX', []), row('D21S11', [])])).preparedFiles[0];
+  assert.equal(emptyOnly.ready, true);
+  assert.equal(emptyOnly.canUpload, false);
+});
+
+test('Скачиваемый XLSX из GeneMapper сохраняет пустые объекты при сортировке, подсветке и выборе', async () => {
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const { selectConverterProfiles } = require('../src/utils/converterSelection');
+  const { updateConverterYear } = require('../src/utils/converterYearMetadata');
+  const empty = ['TH01', 'TPOX', 'D21S11'].map(marker => row(marker, [], { 'Sample Name': '265-3' }));
+  const files = [file([...basic(), ...empty, ...basic()])];
+  const options = { lazyFiles: true };
+  const preview = await executeConverterJob({ files, options, operation: 'preview' });
+  const result = JSON.parse(Buffer.from(preview.bytes).toString('utf8'));
+  const fileId = result.files[0].id;
+  assert.equal(result.preparedFiles[0].uploadProfiles, 1);
+  const exportRows = async extra => {
+    const output = await executeConverterJob({ files, operation: 'export', options: { ...options, export: { fileId, ...extra } } });
+    const book = XLSX.read(output.bytes, { type: 'buffer' });
+    return XLSX.utils.sheet_to_json(book.Sheets.Импорт, { defval: '' });
+  };
+  for (const highlightDuplicates of [false, true]) {
+    const rows = await exportRows({ highlightDuplicates, hideEmptyLoci: true });
+    assert.deepEqual(rows.map(record => record.Объект), highlightDuplicates ? ['265-3', '265-27', '265-27'] : ['265-3', '265-27']);
+    assert(rows.slice(0, 1).every(record => ['TH01', 'TPOX', 'D21S11'].every(locus => record[locus] === '')));
+  }
+  assert.deepEqual((await exportRows({ forImport: true })).map(record => record.Объект), ['265-27']);
+  const onlyEmpty = selectConverterProfiles(updateConverterYear(result, options, fileId, '2026').result, [0]).preparedFiles[0];
+  assert.equal(onlyEmpty.ready, true);
+  assert.equal(onlyEmpty.canUpload, false);
+  assert.deepEqual((await exportRows({ profileSelection: {
+    fingerprint: result.selectionFingerprint, excludedIndices: [0]
+  } })).map(record => record.Объект), ['265-3']);
 });
 test('GeneMapper: повторные результаты требуют решения; исходные строки сохранены', () => {
   const source = file([...basic(), row('TH01', ['7', '9.3']), row('TH01', ['7', '10'])]);

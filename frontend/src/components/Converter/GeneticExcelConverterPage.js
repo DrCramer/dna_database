@@ -169,20 +169,23 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
     } : {}) }
   });
   const preparedFile = async (prepared, direct) => {
-    const exported = await perform('export', exportOptions({ fileId: prepared.fileId, highlightDuplicates: !direct }));
+    const exported = await perform('export', exportOptions({ fileId: prepared.fileId,
+      highlightDuplicates: !direct, preserveErrors: !direct, forImport: direct }));
     if (!exported) return;
     const file = new File([exported.blob], exported.filename, { type: exported.blob.type });
     if (direct) onPreparedFile({ file, departmentId: activeDepartmentId, ownerId: user.id, organizationId: user.organization_id }); else download(file, exported.filename);
   };
   const downloadZip = async () => { const exported = await perform('export', exportOptions()); if (exported) download(exported.blob, 'GeneMapper_Export.zip'); };
   const exportFile = async direct => {
-    const exported = await perform('export', exportOptions({ legacyOnly: Boolean(result?.preparedFiles?.length), highlightDuplicates: !direct })); if (!exported) return;
+    const exported = await perform('export', exportOptions({ legacyOnly: Boolean(result?.preparedFiles?.length),
+      highlightDuplicates: !direct, preserveErrors: !direct, forImport: direct })); if (!exported) return;
     const { blob, filename } = exported;
     if (direct) onPreparedFile({ file: new File([blob], filename, { type: blob.type }), departmentId: activeDepartmentId, ownerId: user.id, organizationId: user.organization_id });
     else { const url = URL.createObjectURL(blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = filename; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
   };
   const unresolved = selectedResult?.issues.filter(issue => issue.hard).length || 0;
-  const emptyExcelProfiles = result?.summary.emptyExcelProfiles || 0;
+  const emptyProfiles = useMemo(() => selectedResult?.profiles.filter(profile => !profile.populatedLoci.length).length || 0,
+    [selectedResult]);
   const sourceNeedsAttention = Boolean(selectedResult?.issues.some(issue => issue.hard && !issue.locus));
   const chooseProfiles = (indices, checked) => {
     setExcludedSources(previous => {
@@ -211,14 +214,14 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
   const legacySources = new Set(legacy?.profiles.flatMap(profile => profile.sources.map(source => source.fileId)));
   const pendingLegacyYear = Boolean(result?.files.some(file => legacySources.has(file.id) && (pendingYear(file) || pendingObject(file))));
   const outputs = result ? [
-    ...(hasLegacy ? [{ id: 'legacy', name: result.files.filter(file => !file.geneMapper).length > 1 ? 'Общий Excel из файлов' : result.files.find(file => !file.geneMapper)?.name, ready: legacy.canImport, upload: legacy.canUpload, pending: pendingLegacyYear }] : []),
+    ...(hasLegacy ? [{ id: 'legacy', name: result.files.filter(file => !file.geneMapper).length > 1 ? 'Общий Excel из файлов' : result.files.find(file => !file.geneMapper)?.name, ready: legacy.canDownload, upload: legacy.canUpload, pending: pendingLegacyYear }] : []),
     ...(selectedResult.preparedFiles || []).map(file => ({ id: file.fileId, name: file.filename, ready: file.ready, upload: file.canUpload, pending: pendingYear(result.files.find(source => source.id === file.fileId)), prepared: file }))
   ] : [];
   const selectedOutput = outputs.find(item => item.id === output) || outputs.find(item => item.ready) || outputs[0];
   const outputFileId = selectedOutput?.prepared?.fileId;
-  const duplicatePlan = useMemo(() => selectedResult && duplicateNumberExportPlan(selectedResult, outputFileId),
+  const duplicatePlan = useMemo(() => selectedResult && duplicateNumberExportPlan(selectedResult, outputFileId, { preserveErrors: true }),
     [selectedResult, outputFileId]);
-  const canDownload = duplicatePlan?.groups.length ? duplicatePlan.ready : selectedOutput?.ready;
+  const canDownload = duplicatePlan?.ready;
   const saveOutput = direct => selectedOutput?.prepared ? preparedFile(selectedOutput.prepared, direct) : exportFile(direct);
   const changeEncoding = value => { const next = { ...options, txtEncoding: value }; if (files.length) update(next); else setOptions(next); };
   const applyBulkYear = () => {
@@ -249,21 +252,21 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
     {busy && <div className="converter-processing" role="status"><span className="workspace-loading-spinner" aria-hidden="true" />{processingLabels[requestOperation.current] || (result ? 'Обновляем результат проверки…' : 'Распознаём файлы и проверяем профили…')}<button className="btn btn-secondary btn-sm" onClick={() => { request.current?.abort(); setBusy(false); setError('Ожидание операции отменено. Можно повторить проверку или выбрать другие файлы.'); }}>Отменить ожидание</button></div>}
     {result && <>
       <section className="converter-card converter-files-review" aria-label="Проверка файлов">
-        <div className="converter-section-heading"><div><h2>Проверка файлов</h2><p>Выбрано объектов: <strong>{selectedResult.profiles.length} из {result.profiles.length}</strong>{emptyExcelProfiles > 0 && ` · Без результата: ${emptyExcelProfiles}`}{unresolved > 0 && ` · Требуют решения: ${unresolved}`}</p></div><button className="btn btn-secondary" disabled={busy} onClick={() => review(result.profiles.length ? 'genotypes' : undefined)}>{result.profiles.length ? 'Выбрать объекты' : 'Исправить замечания'}</button></div>
+        <div className="converter-section-heading"><div><h2>Проверка файлов</h2><p>Выбрано объектов: <strong>{selectedResult.profiles.length} из {result.profiles.length}</strong>{emptyProfiles > 0 && ` · Без генотипа: ${emptyProfiles}`}{unresolved > 0 && ` · Требуют решения: ${unresolved}`}</p></div><button className="btn btn-secondary" disabled={busy} onClick={() => review(result.profiles.length ? 'genotypes' : undefined)}>{result.profiles.length ? 'Выбрать объекты' : 'Исправить замечания'}</button></div>
         {result.files.length > 1 && result.files.some(file => !file.hasYearColumn || file.missingSourceYears > 0) && <div className="converter-bulk-year"><label>Год для строк без года<input className="form-input" type="number" min="1900" max="2100" placeholder="2026" value={bulkYear} disabled={busy} onChange={event => setBulkYear(event.target.value)} /></label><button className="btn btn-secondary btn-sm" disabled={busy || !/^\d{4}$/.test(bulkYear) || +bulkYear < 1900 || +bulkYear > 2100} onClick={applyBulkYear}>Применить ко всем</button><span>Или укажите год отдельно для каждого файла ниже.</span></div>}
         <div className="converter-file-list">{result.files.map(file => {
           const { prepared, count, hard, reason } = fileSummary.get(file.id);
           return <article className="converter-file-row" key={file.id}><div className="converter-file-info"><span className="converter-format-label">{file.geneMapper ? 'TXT' : file.ngs ? 'ASTR+' : 'Excel'}</span><div><h3>{file.name}</h3><p>{prepared ? 'Готовых объектов' : 'Выбрано объектов'}: {count}{prepared?.excluded > 0 && ` · вне выгрузки: ${prepared.excluded}`}</p>{hard > 0 && reason && <p className="converter-file-problem">{reason}</p>}<button className="converter-text-button" disabled={busy} onClick={() => review('sources', file.id)}>{hard ? `Замечания: ${hard}` : 'Параметры файла'}</button></div></div><div className="converter-file-controls">{file.ngs && <SourceObjectNumber key={`${file.id}:${file.ngs.objectNumber || ''}:${file.ngs.objectConfirmed}`} file={file} disabled={busy} apply={objectNumber => { setDraftObjects(current => ({ ...current, [file.id]: objectNumber })); setFileOptions(file.id, { objectNumber, objectConfirmed: true }); }} onDraftChange={value => setDraftObjects(current => ({ ...current, [file.id]: value }))} />}<SourceYear key={`${file.id}:${file.year ?? ''}`} file={file} disabled={busy} apply={year => setFileOptions(file.id, { year })} onDraftChange={year => setDraftYears(previous => ({ ...previous, [file.id]: year }))} /></div></article>;
         })}</div>
       </section>
-      {unresolved > 0 && <div className="converter-review-notice" role="status"><span>{duplicatePlan?.ready ? 'Проверьте замечания перед загрузкой профилей.' : 'Проверьте замечания перед сохранением нормализованного Excel.'}</span><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => review()}>Перейти к замечаниям</button></div>}
+      {unresolved > 0 && <div className="converter-review-notice" role="status"><span>{canDownload ? 'Excel можно скачать с замечаниями. Спорные значения сохранятся. Проверьте их перед загрузкой профилей.' : 'Проверьте распознавание файла и замечания перед выгрузкой.'}</span><button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => review()}>Перейти к замечаниям</button></div>}
       <section className="converter-card converter-save" aria-label="Сохранение результата"><div className="converter-section-heading"><div><h2 ref={saveHeading} tabIndex={-1}>Сохранить результат</h2><p>Скачайте Excel или передайте его на экран загрузки профилей.</p></div></div>
         {outputs.length > 1 && <label className="converter-output-select">Результат для сохранения<select className="form-input" disabled={busy} value={selectedOutput?.id || ''} onChange={event => setOutput(event.target.value)}>{outputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <label className="converter-export-toggle"><input type="checkbox" checked={hideEmptyLoci} disabled={busy} onChange={event => setHideEmptyLoci(event.target.checked)} />Скрывать пустые локусы в Excel</label>
         <div className="converter-save-actions"><button className="btn btn-primary" disabled={busy || previewStale || !canDownload || selectedOutput.pending} onClick={() => saveOutput(false)}>Скачать Excel</button>{onPreparedFile && <button className="btn btn-secondary" disabled={busy || previewStale || !selectedOutput?.upload || selectedOutput.pending} onClick={() => saveOutput(true)}>Перейти к загрузке</button>}{result.preparedFiles?.length > 1 && <button className="btn btn-secondary" disabled={busy || previewStale || !outputs.some(item => item.prepared && item.ready) || outputs.some(item => item.prepared && item.ready && item.pending)} onClick={downloadZip}>Скачать готовые Excel (ZIP)</button>}</div>
-        {duplicatePlan?.ready && <p className="converter-hint">Повторяющихся номеров: {duplicatePlan.groups.length}. Строки с одинаковыми номерами будут рядом и с подсветкой в Excel.</p>}
+        {duplicatePlan?.ready && duplicatePlan.groups.length > 0 && <p className="converter-hint">Повторяющихся номеров: {duplicatePlan.groups.length}. Строки с одинаковыми номерами будут рядом и с подсветкой в Excel.</p>}
         {previewStale && !busy && <p className="converter-hint" role="status">Результат не обновлён. Повторите проверку перед сохранением.</p>}
-        {selectedOutput && (!selectedOutput.upload || selectedOutput.pending) && <p className="converter-hint">{selectedOutput.pending ? 'Подтвердите изменённые номер объекта и год перед сохранением.' : !selectedResult.profiles.length ? 'Отметьте хотя бы один объект в таблице генотипов.' : !selectedOutput.ready ? 'Проверьте выбор объектов и замечания для этого файла.' : 'Для загрузки в базу подтвердите год исследования в каждом выбранном файле.'}</p>}
+        {selectedOutput && (!selectedOutput.upload || selectedOutput.pending) && <p className="converter-hint">{selectedOutput.pending ? 'Подтвердите изменённые номер объекта и год перед сохранением.' : !selectedResult.profiles.length ? 'Отметьте хотя бы один объект в таблице генотипов.' : !selectedOutput.ready ? 'Проверьте выбор объектов и замечания для этого файла.' : selectedOutput.prepared?.uploadProfiles === 0 ? 'Профили без генотипа можно сохранить в Excel.' : 'Для загрузки в базу подтвердите год исследования в каждом выбранном файле.'}</p>}
         <p className="converter-hint">В Excel попадут только отмеченные объекты.</p>
       </section>
       <section className="converter-review" ref={reviewArea} aria-label="Просмотр и проверка данных">

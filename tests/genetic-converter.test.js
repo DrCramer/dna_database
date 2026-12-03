@@ -214,6 +214,60 @@ test('Для личного массива объекты без генотип�
   assert(invalid.issues.some(issue => issue.locus === 'D8S1179' && issue.hard));
 });
 
+test('Обычная выгрузка Excel сохраняет строки без генотипа в строгом режиме', async () => {
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const { legacyConverterResult } = require('../src/utils/converterSelection');
+  const headings = ['Объект', 'Год', 'TH01', 'D5S818', 'D21S11'];
+  const emptyRow = ['SYN-2', 2025, '', '—', ''];
+  const calledRow = ['SYN-1', 2026, ...values];
+  const files = [file([headings, emptyRow, calledRow])];
+  const options = { lazyFiles: true };
+  const preview = await executeConverterJob({ files, options, operation: 'preview' });
+  const result = JSON.parse(Buffer.from(preview.bytes).toString('utf8'));
+  assert.equal(legacyConverterResult(result).canDownload, true);
+  assert.equal(result.legacyCanUpload, false);
+  const save = (extra, sources = files) => executeConverterJob({
+    files: sources, operation: 'export', options: { ...options, export: { hideEmptyLoci: true, ...extra } }
+  });
+  const readRows = output => XLSX.utils.sheet_to_json(XLSX.read(output.bytes, { type: 'buffer' }).Sheets.Импорт, { defval: '' });
+  const compact = rows => rows.map(record => [record.Объект, record.Год, record.TH01, record.D5S818, record.D21S11]);
+  const withoutGenotype = ['SYN-2', '2025', '', '', ''];
+  const expected = [['SYN-1', '2026', ...values], withoutGenotype];
+  const exported = await save({ highlightDuplicates: true });
+  assert.deepEqual(compact(readRows(exported)), expected);
+  assert.deepEqual(compact(readRows(await save({}, [{ originalname: exported.filename, buffer: Buffer.from(exported.bytes) }]))), expected);
+  assert.deepEqual(compact(readRows(await save({}, [file([headings, emptyRow])]))), [withoutGenotype]);
+  const styled = await save({ highlightDuplicates: true }, [file([headings, calledRow, emptyRow, calledRow])]);
+  assert.deepEqual(compact(readRows(styled)), [expected[0], expected[0], withoutGenotype]);
+  await assert.rejects(() => save({ forImport: true }), { code: 'UNRESOLVED_CONVERSION' });
+  await assert.rejects(() => save({}, [file([headings, emptyRow, ['SYN-BAD', 2026, 'YF', '', '']])]),
+    { code: 'UNRESOLVED_CONVERSION' });
+});
+
+test('Скачивание с замечаниями сохраняет ошибочную ячейку Excel как текст', async () => {
+  const ExcelJS = require('exceljs');
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const sources = [file([
+    ['Объект', 'Год', ...headers.slice(1), 'Локус_без_соответствия'],
+    ['SYN-1', 2026, ...values, ''],
+    ['SYN-2', 'не указан', '=неизвестно', ...values.slice(1), 'Исходный текст']
+  ])];
+  const save = extra => executeConverterJob({ files: sources, operation: 'export', options: { export: extra } });
+  const out = await save({ preserveErrors: true, highlightDuplicates: true });
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(out.bytes);
+  const sheet = book.getWorksheet('Импорт');
+  assert.equal(sheet.rowCount, 3);
+  const cell = sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf('TH01'));
+  assert.equal(cell.value, '=неизвестно');
+  assert.equal(cell.fill.fgColor.argb, 'FFFFD8B5');
+  const unmapped = sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf('Исходный столбец F: Локус_без_соответствия'));
+  assert.equal(unmapped.value, 'Исходный текст');
+  assert.equal(unmapped.fill.fgColor.argb, 'FFFFD8B5');
+  assert.equal(sheet.getCell('B3').value, 'не указан');
+  await assert.rejects(() => save({ preserveErrors: true, forImport: true }), { code: 'UNRESOLVED_CONVERSION' });
+});
+
 test('Конвертер сохраняет только выбранные объекты и проверяет их замечания', async () => {
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const { parseFiles } = require('../src/services/workspace/importSourceService');
@@ -279,7 +333,7 @@ test('Обычный XLSX конвертера сохраняет все объ�
   assert.equal(cell('FGA').fill?.fgColor, undefined);
   const unrecognized = sheet.getRow(4).getCell(sheet.getRow(1).values.indexOf('TH01'));
   assert.equal(unrecognized.value, '=1+2');
-  assert.equal(unrecognized.fill?.fgColor, undefined);
+  assert.equal(unrecognized.fill?.fgColor.argb, 'FFFFD8B5');
   const withoutDuplicates = await run('export', { export: { highlightDuplicates: true,
     profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0, 2] }
   } });

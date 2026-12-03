@@ -30,7 +30,9 @@ function updateConverterYear(result,options,fileId,value){
     profiles:result.profiles.map(profile=>({...profile,key:keys.get(profile.key),year,audit:profile.audit.map(remap)})),
     issues:result.issues.map(remap),conflicts:result.conflicts.map(remap),canUpload:result.canImport&&year!==null};
   if(Object.hasOwn(result,'legacyCanUpload'))next.legacyCanUpload=result.legacyCanImport&&year!==null;
-  if(result.preparedFiles)next.preparedFiles=result.preparedFiles.map(file=>({...file,canUpload:file.ready&&year!==null}));
+  if(result.preparedFiles)next.preparedFiles=result.preparedFiles.map(file=>({
+    ...file,canUpload:(file.uploadProfiles == null ? file.ready : file.uploadProfiles > 0)&&year!==null
+  }));
   return {result:next,options:nextOptions};
 }
 module.exports={updateConverterYear};

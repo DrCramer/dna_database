@@ -15,7 +15,8 @@ function getImportWorkbookLayout({ profiles, loci, importFormat = 'genetic', sou
   const assignedColumn = !unified && !emergency && profiles.some(profile => getAssignedNumber(profile));
   const metadataColumns = unified ? Object.keys(FIELDS).length : emergency ? 4 : assignedColumn ? 3 : 2;
   const headers = [...(unified ? Object.values(FIELDS) : emergency ? [ASSIGNED_HEADER, 'Привоз', 'Год', 'Sample Name'] : ['Объект', 'Год', ...(assignedColumn ? [ASSIGNED_HEADER] : [])]), ...exportLoci];
-  return { headers, exportLoci, metadataColumns, unified, emergency, assignedColumn, objectColumn: emergency && !unified ? 4 : 1 };
+  return { headers, exportLoci, metadataColumns, unified, emergency, assignedColumn,
+    objectColumn: emergency && !unified ? 4 : 1, yearColumn: emergency && !unified ? 3 : 2 };
 }
 
 function getImportWorkbookRow(profile, { unified, emergency, assignedColumn, exportLoci }) {

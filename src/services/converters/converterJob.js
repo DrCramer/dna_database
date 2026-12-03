@@ -70,33 +70,40 @@ async function executeConverterJob({files,options,panels,operation},converter=ne
     const objectsPreview = packConverterPreview(patch, SPARSE_FORMAT);
     return { bytes: new TextEncoder().encode(JSON.stringify({ objectsPreview })), mime: 'application/json', auditFiles: [] };
   }
-  const highlightDuplicates = operation === 'export' && options.export?.highlightDuplicates === true;
-  const converted=converter.convert(files,options,panels,null,null,highlightDuplicates); // Presence/frequency checks are intentionally disabled.
+  const forImport = options.export?.forImport === true;
+  const highlightDuplicates = operation === 'export' && !forImport && options.export?.highlightDuplicates === true;
+  const preserveErrors = operation === 'export' && !forImport && options.export?.preserveErrors === true;
+  const converted=converter.convert(files,options,panels,null,null,{ captureDuplicates: highlightDuplicates, preserveErrors }); // Presence/frequency checks are intentionally disabled.
   const result=operation==='export'?applyExportSelection(converted,options.export?.profileSelection):converted;
   const legacy=legacyConverterResult(result);
   result.legacyCanImport=legacy.canImport;result.legacyCanUpload=legacy.canUpload;
-  if (highlightDuplicates) {
+  if (highlightDuplicates || preserveErrors) {
     const fileId = options.export.fileId;
-    const plan = duplicateNumberExportPlan(result, fileId);
-    if (plan.groups.length) {
+    const plan = duplicateNumberExportPlan(result, fileId, { preserveErrors });
+    if (plan.groups.length || (preserveErrors && (plan.issues.length || !plan.ready))) {
       if (!plan.ready) throw new ConversionError('Проверьте замечания к файлу перед выгрузкой.', 'UNRESOLVED_CONVERSION', 409);
-      const groups = converted.duplicateGroups.map(group => group.filter(row =>
+      const groups = (converted.duplicateGroups || []).map(group => group.filter(row =>
         plan.duplicateKeys.has(row.profileKey) && (!fileId || row.source.fileId === fileId))).filter(group => group.length > 1);
       const sourceFormat = plan.file ? 'GENEMAPPER_TXT' : plan.profiles.some(profile => profile.transfer) ? IMPORT_V2 : undefined;
       const loci = plan.file ? [...new Set([...plan.profiles.flatMap(profile => profile.panelLoci), ...plan.file.sourceLoci])]
         : result.exportLoci || result.catalogLoci;
+      const unmapped = (plan.file ? [plan.file] : result.files.filter(file => !file.geneMapper))
+        .flatMap(file => file.unmappedExportLoci || []);
       const filename = plan.file ? result.preparedFiles.find(file => file.fileId === fileId).filename : normalizedExcelFilename(plan.profiles);
       const { createConverterHighlightedWorkbook } = require('./converterDuplicateWorkbook');
       try {
         const bytes = await createConverterHighlightedWorkbook({
-          profiles: plan.profiles, groups, files: result.files, loci, importFormat: result.importFormat,
-          sourceFormat, hideEmptyLoci: options.export.hideEmptyLoci === true
+          profiles: plan.profiles, groups, files: result.files, loci: [...new Set([...loci, ...unmapped])], importFormat: result.importFormat,
+          sourceFormat, hideEmptyLoci: options.export.hideEmptyLoci === true, unresolvedCalls: converted.unresolvedCalls
         });
         return { bytes, filename, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
           auditFiles: auditGeneMapperFiles(result, options, result !== converted, plan) };
       } catch (error) {
         if (error instanceof RangeError && error.message === 'Значение превышает лимит ячейки Excel.') {
           throw new ConversionError(error.message, 'CONVERTER_CELL_TOO_LONG');
+        }
+        if (error instanceof RangeError && error.message.startsWith('Число столбцов превышает лимит Excel.')) {
+          throw new ConversionError(error.message, 'CONVERTER_TOO_MANY_COLUMNS');
         }
         throw error;
       }
@@ -115,9 +122,12 @@ async function executeConverterJob({files,options,panels,operation},converter=ne
     return {bytes:new TextEncoder().encode(JSON.stringify(preview)),mime:'application/json',auditFiles};
   }
   let output,filename;
-  if(options.export?.fileId){try{output=geneMapperExportResult(result,options.export.fileId);}catch(e){throw new ConversionError(e.message,'UNRESOLVED_CONVERSION',409);}filename=output.filename;}
+  if(options.export?.fileId){try{output=geneMapperExportResult(result,options.export.fileId,{forImport});}catch(e){throw new ConversionError(e.message,'UNRESOLVED_CONVERSION',409);}filename=output.filename;}
   else if(result.preparedFiles.length&&!options.export?.legacyOnly){const zip=new JSZip(),ready=result.preparedFiles.filter(f=>f.ready);if(!ready.length)throw new ConversionError('Нет допустимых профилей для экспорта.','UNRESOLVED_CONVERSION',409);for(const f of ready)zip.file(f.filename,converter.export(geneMapperExportResult(result,f.fileId),options.export));return {bytes:await zip.generateAsync({type:'uint8array',compression:'DEFLATE'}),mime:'application/zip',filename:'GeneMapper_Export.zip',auditFiles};}
-  else{output=options.export?.legacyOnly?legacy:result;filename=normalizedExcelFilename(output.profiles);}
+  else {
+    output = forImport ? (options.export?.legacyOnly ? legacy : result) : { ...legacy, canImport: legacy.canDownload };
+    filename = normalizedExcelFilename(output.profiles);
+  }
   return {bytes:new Uint8Array(converter.export(output,options.export)),mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',filename,auditFiles};
 }
 module.exports={executeConverterJob};

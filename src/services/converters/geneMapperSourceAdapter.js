@@ -37,7 +37,10 @@ function adaptGeneMapper(source, settings, panels, usePanels = true) {
   const rowMetadata = new Map(), samples = [];
   for (const [sampleIndex, sample] of source.samples.entries()) {
     const choice = settings.samples?.[sample.sampleName] || {};
-    const included = !sample.empty && !['ladder', 'control'].includes(sample.classification.category) && (typeof choice.include === 'boolean' ? choice.include : sample.included);
+    const category = sample.classification.category;
+    const included = !['ladder', 'control'].includes(category) && (sample.empty
+      ? category === 'sample' && choice.include !== false
+      : typeof choice.include === 'boolean' ? choice.include : sample.included);
     const candidates = panelCandidates(sample.sourceLoci.filter(locus => detector.getCanonicalLocusName(locus)), panels);
     const exact = candidates.filter(candidate => candidate.exact && sample.panelNames.length === 1 && panelIdentity(candidate.name) === panelIdentity(sample.panelNames[0]));
     const selectedId = usePanels ? choice.panelId ?? (source.panelNames.length <= 1 ? settings.panelId : undefined) : undefined;
@@ -114,28 +117,34 @@ function finalizeGeneMapper(result) {
     for (const sample of file.geneMapper.samples) {
       const profile = profilesBySample.get(sample.sampleName);
       const issues = [...(hardByKey.get(profile?.key) || []), ...(hardByObject.get(sample.sampleName) || []), ...(profile?.objectNumber !== sample.sampleName ? hardByObject.get(profile?.objectNumber) || [] : [])];
-      sample.exportable = Boolean(sample.included && profile && !structural && !issues.length && profile.populatedLoci.length);
+      sample.exportable = Boolean(sample.included && profile && !structural && !issues.length);
       if (profile) sample.populatedLoci = profile.populatedLoci.length;
       sample.warnings = profile?.audit.filter(issue => issue.status === 'WARNING').length || 0;
-      sample.status = !sample.included ? 'Исключён' : !sample.exportable ? 'Требует проверки' : sample.populatedLoci < sample.totalLoci ? 'Частичный профиль' : 'Готов';
+      sample.status = !sample.included ? 'Исключён' : !sample.exportable ? 'Требует проверки'
+        : !sample.populatedLoci ? 'Без генотипа' : sample.populatedLoci < sample.totalLoci ? 'Частичный профиль' : 'Готов';
       if (sample.included && !sample.exportable) sample.reason = structural ? 'Нужно исправить структуру или сопоставление локусов файла' : issues.map(issue => issue.reason).join(' ') || 'В образце не осталось результатов после принятых решений.';
       if (profile) { profile.exportable = sample.exportable; profile.geneMapperSample = sample.sampleName; }
     }
     const eligible = profiles.filter(profile => profile.exportable);
+    const uploadable = eligible.filter(profile => profile.populatedLoci.length);
     file.geneMapper.summary.readyProfiles = eligible.length;
-    file.geneMapper.summary.partialProfiles = file.geneMapper.samples.filter(sample => sample.included && sample.populatedLoci < sample.totalLoci).length;
+    file.geneMapper.summary.partialProfiles = file.geneMapper.samples.filter(sample =>
+      sample.included && sample.populatedLoci > 0 && sample.populatedLoci < sample.totalLoci).length;
     file.geneMapper.summary.warningProfiles = file.geneMapper.samples.filter(sample => sample.included && sample.warnings).length;
     result.preparedFiles.push({ fileId: file.id, filename, profiles: eligible.length, excluded: file.geneMapper.samples.length - eligible.length,
-      ready: eligible.length > 0, canUpload: eligible.length > 0 && eligible.every(profile => profile.year != null) && file.yearConfirmed,
+      ready: eligible.length > 0, uploadProfiles: uploadable.length,
+      canUpload: uploadable.length > 0 && uploadable.every(profile => profile.year != null) && file.yearConfirmed,
       reason: eligible.length ? '' : 'Нет профилей, допустимых к экспорту. Проверьте исключения и нерешённые ошибки.' });
   }
 }
 
-function geneMapperExportResult(result, fileId) {
+function geneMapperExportResult(result, fileId, { forImport = false } = {}) {
   const file = result.files.find(file => file.id === fileId && file.geneMapper);
   const prepared = result.preparedFiles?.find(file => file.fileId === fileId);
   if (!file || !prepared?.ready) throw new Error('В этом TXT нет профилей, допустимых к экспорту.');
-  const profiles = result.profiles.filter(profile => profile.exportable && profile.sources.some(source => source.fileId === fileId));
+  const profiles = result.profiles.filter(profile => profile.exportable && (!forImport || profile.populatedLoci.length) &&
+    profile.sources.some(source => source.fileId === fileId));
+  if (!profiles.length) throw new Error('В этом TXT нет профилей с генотипом для загрузки.');
   return { ...result, sourceFormat: 'GENEMAPPER_TXT', canImport: true, profiles, exportLoci: [...new Set([...profiles.flatMap(profile => profile.panelLoci), ...file.sourceLoci])], filename: prepared.filename };
 }
 

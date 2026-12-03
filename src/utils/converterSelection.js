@@ -8,9 +8,13 @@ function legacyConverterResult(result) {
   const fileIds = new Set(result.files.filter(file => !file.geneMapper).map(file => file.id));
   const profiles = result.profiles.filter(profile => profile.sources.every(source => fileIds.has(source.fileId)));
   const profileKeys = new Set(profiles.map(profile => profile.key));
-  const canImport = profiles.length > 0 && !result.issues.some(issue =>
-    issue.hard && (fileIds.has(issue.fileId) || profileKeys.has(issue.profileKey)));
-  return { ...result, profiles, canImport, canUpload: canImport && profiles.every(profile => profile.year != null) };
+  const hardIssues = result.issues.filter(issue => issue.hard && (fileIds.has(issue.fileId) || profileKeys.has(issue.profileKey)));
+  const emptyExcelKeys = new Set(profiles.filter(profile => !profile.populatedLoci.length &&
+    profile.sources.every(source => !source.sourceFormat)).map(profile => profile.key));
+  const canImport = profiles.length > 0 && !hardIssues.length;
+  const canDownload = profiles.length > 0 && !hardIssues.some(issue =>
+    issue.code !== 'EMPTY_PROFILE' || !emptyExcelKeys.has(issue.profileKey));
+  return { ...result, profiles, canImport, canDownload, canUpload: canImport && profiles.every(profile => profile.year != null) };
 }
 
 function selectConverterProfiles(result, excludedIndices) {
@@ -22,7 +26,7 @@ function selectConverterProfiles(result, excludedIndices) {
   const originalKeys = new Set(result.profiles.map(profile => profile.key));
   const originalFileIds = new Set(result.profiles.flatMap(profile => profile.sources.map(source => source.fileId)));
   const fileIds = new Set();
-  const exportableCounts = new Map(), missingYears = new Set();
+  const exportableCounts = new Map(), uploadableCounts = new Map(), missingYears = new Set();
   const samples = new Map();
   for (const profile of profiles) {
     const exportableFiles = new Set();
@@ -35,7 +39,10 @@ function selectConverterProfiles(result, excludedIndices) {
     }
     for (const fileId of exportableFiles) {
       exportableCounts.set(fileId, (exportableCounts.get(fileId) || 0) + 1);
-      if (profile.year == null) missingYears.add(fileId);
+      if (profile.populatedLoci.length) {
+        uploadableCounts.set(fileId, (uploadableCounts.get(fileId) || 0) + 1);
+        if (profile.year == null) missingYears.add(fileId);
+      }
     }
   }
   const issues = result.issues.filter(issue => {
@@ -47,9 +54,10 @@ function selectConverterProfiles(result, excludedIndices) {
   const filesById = new Map(result.files.map(file => [file.id, file]));
   const preparedFiles = (result.preparedFiles || []).map(file => {
     const count = exportableCounts.get(file.fileId) || 0;
+    const uploadProfiles = uploadableCounts.get(file.fileId) || 0;
     const sourceFile = filesById.get(file.fileId);
-    return { ...file, profiles: count, ready: count > 0, excluded: sourceFile.geneMapper.samples.length - count,
-      canUpload: count > 0 && !missingYears.has(file.fileId) && sourceFile.yearConfirmed === true };
+    return { ...file, profiles: count, uploadProfiles, ready: count > 0, excluded: sourceFile.geneMapper.samples.length - count,
+      canUpload: uploadProfiles > 0 && !missingYears.has(file.fileId) && sourceFile.yearConfirmed === true };
   });
   const canImport = profiles.length > 0 && !issues.some(issue => issue.hard);
   return { ...result, profiles, issues, preparedFiles, canImport,
