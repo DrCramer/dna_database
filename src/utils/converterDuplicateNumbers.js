@@ -6,8 +6,7 @@ function groupDuplicateNumberSources(profiles) {
     const number = geneticObjectKey(profile.objectNumber);
     if (!number) continue;
     for (const source of profile.sources) {
-      // GeneMapper and ASTR+ construct rows from individual marker records.
-      if (source.sourceFormat) continue;
+      if (source.sourceFormat && !source.geneMapper?.reportRow) continue;
       if (!groups.has(number)) groups.set(number, []);
       groups.get(number).push({ profile, source });
     }

@@ -89,7 +89,9 @@ function captureDuplicateRows(result, objects) {
   for (const object of objects.values()) {
     if (!object.sources.some(source => rowsBySource.has(`${source.fileId}:${source.sheet}:${source.row}`))) continue;
     for (const [locus, variants] of object.variants) for (const cell of variants) {
-      const row = rowsBySource.get(`${cell.fileId}:${cell.sourceSheet}:${cell.sourceRow}`);
+      // The variant ID points to the tabular row, even when GeneMapper reports
+      // a different physical TXT line for each locus in that row.
+      const row = rowsBySource.get(cell.id.slice(0, cell.id.lastIndexOf(':')));
       if (!row) continue;
       const text = cell.hard ? cell.rawValue : cell.alleles.join(',');
       const previous = row.calls.get(locus);
@@ -369,7 +371,7 @@ class GeneticExcelConverterService {
         if (geneRow) object.emergency = geneRow.sample.emergency;
         if (rawObject !== objectNumber) { const entry = { ...source, id: objectId, rawValue: rawObject, normalizedValue: objectNumber, status: 'AUTO_FIXED', code: options.objects?.[objectId] != null ? 'OBJECT_DECISION' : 'OBJECT_NORMALIZED', hard: false, reason: options.objects?.[objectId] != null ? 'Полный номер объекта исправлен пользователем.' : 'Убраны лишние пробелы в полном номере объекта.', userDecision: options.objects?.[objectId] != null ? { value: objectNumber } : null }; issue(entry); object.audit.push(entry); }
         object.sources.push({ fileId, file: info.name, sheet: info.sheet, row: index + 1, headerRow: info.headerRow, objectColumn: info.objectColumn, sourceLoci: rowSourceLoci, detectedPanelId: rowPanelId,
-          ...(geneRow ? { sourceFormat: sourceDetector.GENEMAPPER_FORMAT, geneMapper: { sampleName: geneRow.sample.sampleName, panelNames: geneRow.sample.panelNames, sampleTypes: geneRow.sample.sampleTypes } } : {}),
+          ...(geneRow ? { sourceFormat: sourceDetector.GENEMAPPER_FORMAT, geneMapper: { sampleName: geneRow.sample.sampleName, panelNames: geneRow.sample.panelNames, sampleTypes: geneRow.sample.sampleTypes, reportRow: geneRow.reportRow } } : {}),
           ...(ngs ? { sourceFormat: sourceDetector.NGS_FORMAT, objectConfirmed: info.ngs.objectConfirmed, originalObjectSuggestion: info.ngs.suggestedObjectNumber, qcSummary: { resultRows: ngs.resultCount, detailRows: ngs.detailCount, needsReview: ngs.records.filter(record => record.qc.status === 'NEEDS_REVIEW').length } } : {}) });
         if (ngs) for (const column of info.columns.filter(column => column.ignored && column.index > 0)) {
           const record = ngs.records[column.index - 1];

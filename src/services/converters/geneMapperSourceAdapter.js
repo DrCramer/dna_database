@@ -12,6 +12,25 @@ function panelIdentity(name) {
   return normalized;
 }
 
+function reportStartRows(occurrences) {
+  const spans = occurrences.map(records => {
+    const present = records.filter(Boolean);
+    const lines = present.map(record => record.sourceRow);
+    const sampleFile = present[0]?.metadata['sample file']?.trim();
+    return {
+      first: Math.min(...lines), last: Math.max(...lines), count: present.length,
+      sampleFile: sampleFile && present.every(record => record.metadata['sample file']?.trim() === sampleFile) ? sampleFile : null
+    };
+  });
+  if (spans.length === 1) return [spans[0].first];
+  const explicitFiles = spans.every(span => span.sampleFile) &&
+    new Set(spans.map(span => span.sampleFile)).size === spans.length;
+  const separateSeries = spans[0].count > 1 && spans.every((span, index) =>
+    span.count === spans[0].count && (!index || spans[index - 1].last < span.first));
+  // Repeated markers alone do not identify separate profiles.
+  return explicitFiles || separateSeries ? spans.map(span => span.first) : [];
+}
+
 function adaptGeneMapper(source, settings, panels, usePanels = true) {
   const markerKeys = source.markers.map(marker => marker.key);
   const rows = [['Объект', ...source.markers.map(marker => marker.header)]];
@@ -37,10 +56,11 @@ function adaptGeneMapper(source, settings, panels, usePanels = true) {
     const variants = new Map(markerKeys.map(key => [key, []]));
     for (const record of sample.records) variants.get(record.markerKey).push(record);
     const repetitions = Math.max(...[...variants.values()].map(records => records.length));
-    for (let index = 0; index < repetitions; index++) {
-      const records = markerKeys.map(key => variants.get(key)[index]);
+    const occurrences = Array.from({ length: repetitions }, (_, index) => markerKeys.map(key => variants.get(key)[index]));
+    const startRows = reportStartRows(occurrences);
+    for (const [index, records] of occurrences.entries()) {
       rows.push([sample.sampleName, ...records.map(record => record?.rawValue || '')]);
-      rowMetadata.set(rows.length, { sample: status, records });
+      rowMetadata.set(rows.length, { sample: status, records, reportRow: startRows[index] });
     }
   }
   const workbook = XLSX.utils.book_new();

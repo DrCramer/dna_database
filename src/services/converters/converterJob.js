@@ -73,7 +73,7 @@ async function executeConverterJob({files,options,panels,operation},converter=ne
     const selected = new Set(result.profiles.map(profile => profile.key));
     const groups = converted.duplicateGroups.map(group => group.filter(row => selected.has(row.profileKey)))
       .filter(group => group.length > 1);
-    if (!groups.length) throw new ConversionError('В выбранных строках Excel нет повторяющихся номеров.', 'NO_DUPLICATE_NUMBERS', 409);
+    if (!groups.length) throw new ConversionError('В выбранных профилях нет распознанных повторов номеров.', 'NO_DUPLICATE_NUMBERS', 409);
     if (groups.some(group => group.some(row => [...row.calls.values()].some(call => call.text.length > 32767)))) {
       throw new ConversionError('Значение превышает лимит ячейки Excel.', 'CONVERTER_CELL_TOO_LONG');
     }

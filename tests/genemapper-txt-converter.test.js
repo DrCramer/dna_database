@@ -27,6 +27,37 @@ function convert(source, settings = {}, options = {}, panels = []) {
 }
 function output(result) { return geneMapperExportResult(result, result.files[0].id); }
 
+test('Отчёт повторов GeneMapper сравнивает отдельные серии и показывает реальные строки TXT', async () => {
+  const ExcelJS = require('exceljs');
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const { groupDuplicateNumberSources } = require('../src/utils/converterDuplicateNumbers');
+  const columns = ['Sample Name', 'Marker', 'Allele 1', 'Allele 2', 'Allele 3', 'Allele 4'];
+  const records = [
+    ...basic(),
+    ...basic().map(record => ({ ...record, 'Sample Name': '265-28' })),
+    row('TH01', ['7', '9.3']), row('TPOX', ['8', '9']), row('D21S11', ['31', '32']),
+    ...basic().flatMap(record => Array(2).fill({ ...record, 'Sample Name': '265-29' }))
+  ];
+  const files = [{ originalname: 'SYN-repeated.txt', buffer: tsv(records, columns, '\n') }];
+  const options = { lazyFiles: true, usePanels: false };
+  const preview = JSON.parse(Buffer.from((await executeConverterJob({ files, options, operation: 'preview' })).bytes).toString('utf8'));
+  const groups = groupDuplicateNumberSources(preview.profiles);
+  assert.deepEqual(groups.map(group => group.map(({ source }) => source.geneMapper.reportRow)), [[2, 8]]);
+  const report = await executeConverterJob({ files, operation: 'export', options: { ...options, export: { duplicateNumbers: true } } });
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(report.bytes);
+  const sheet = book.getWorksheet('Дубликаты номеров');
+  assert.equal(sheet.rowCount, 3);
+  assert.deepEqual(sheet.getRows(2, 2).map(row => [row.getCell(2).value, row.getCell(6).value]), [['265-27', 2], ['265-27', 8]]);
+  const cell = locus => sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf(locus));
+  assert.equal(cell('TH01').fill.fgColor.argb, 'FF90EE90');
+  assert.equal(cell('TPOX').fill.fgColor.argb, 'FF9D8311');
+  assert.equal(cell('D21S11').fill.fgColor.argb, 'FFFFB6C1');
+  await assert.rejects(() => executeConverterJob({ files, operation: 'export', options: { ...options, export: {
+    duplicateNumbers: true, profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0] }
+  } } }), { code: 'NO_DUPLICATE_NUMBERS' });
+});
+
 test('Выбор объектов GeneMapper действует для отдельного Excel и архива', async () => {
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const { parseFiles } = require('../src/services/workspace/importSourceService');

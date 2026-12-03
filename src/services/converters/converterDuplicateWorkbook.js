@@ -4,6 +4,7 @@ const { getLocusComparisonPresentation } = require('../../utils/locusComparisonP
 
 const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
 const argb = color => `FF${color.slice(1).toUpperCase()}`;
+const lineNumber = source => source.geneMapper?.reportRow ?? source.row;
 const metadata = [
   ['Роль', 18], ['Объект', 22], ['Год', 10], ['Файл', 35],
   ['Лист', 20], ['Строка', 10], ['Совпавшие локусы', 22]
@@ -28,13 +29,13 @@ async function createConverterDuplicateWorkbook(groups, files, hideEmptyLoci) {
 
   for (const group of groups) {
     const records = [...group].sort((a, b) => fileOrder.get(a.source.fileId) - fileOrder.get(b.source.fileId)
-      || a.source.row - b.source.row);
+      || lineNumber(a.source) - lineNumber(b.source));
     const reference = records[0];
     records.forEach((record, index) => {
       const { source } = record;
       const row = sheet.addRow([
         index ? 'Повтор' : 'Первая строка', record.objectNumber, record.year ?? '',
-        source.file, source.sheet, source.row
+        source.file, source.geneMapper ? '' : source.sheet, lineNumber(source)
       ]);
       row.getCell(2).font = { bold: true };
       row.getCell(2).fill = fill(index ? 'FFFFE7A8' : 'FFEAF2F8');
