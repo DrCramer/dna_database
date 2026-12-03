@@ -1,4 +1,5 @@
 const { createImportWorkbook } = require('../../utils/importWorkbook');
+const { sortProfilesByObjectNumber } = require('../../utils/normalizedExcelLayout');
 const { isAssignedNumberHeader } = require('../../utils/emergencyAssignedNumber');
 const { FORMAT: IMPORT_V2, validateObject } = require('../../utils/objectImportV2');
 const { parseProfileTable } = require('../workspace/importSourceService');
@@ -508,7 +509,7 @@ class GeneticExcelConverterService {
     if (!result.canImport) throw new ConversionError('Сначала разрешите все ошибки и конфликты.', 'UNRESOLVED_CONVERSION', 409);
     if (!options || typeof options !== 'object' || Array.isArray(options) || options.hideEmptyLoci != null && typeof options.hideEmptyLoci !== 'boolean') throw new ConversionError('Некорректные настройки скрытия пустых локусов.');
     return createImportWorkbook({
-      profiles: result.profiles, loci: result.exportLoci || result.catalogLoci,
+      profiles: sortProfilesByObjectNumber(result.profiles), loci: result.exportLoci || result.catalogLoci,
       importFormat: result.importFormat,
       sourceFormat: result.sourceFormat === sourceDetector.GENEMAPPER_FORMAT ? sourceDetector.GENEMAPPER_FORMAT
         : result.profiles.some(profile => profile.transfer) ? IMPORT_V2 : undefined,

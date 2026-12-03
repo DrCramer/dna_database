@@ -201,9 +201,9 @@ test('Для личного массива объекты без генотип�
   assert(!result.issues.some(issue => issue.hard));
   const exported = await executeConverterJob({ ...input, operation: 'export' });
   const rows = parseFiles([{ originalname: 'SYN-result.xlsx', buffer: Buffer.from(exported.bytes) }]).rows;
-  assert.deepEqual(rows.map(row => row.objectNumber), ['SYN-EMPTY', 'SYN-CALLED']);
-  assert(Object.values(rows[0].strData).every(alleles => !alleles.length));
-  assert.deepEqual(rows[1].strData.D8S1179, ['12', '13']);
+  assert.deepEqual(rows.map(row => row.objectNumber), ['SYN-CALLED', 'SYN-EMPTY']);
+  assert.deepEqual(rows[0].strData.D8S1179, ['12', '13']);
+  assert(Object.values(rows[1].strData).every(alleles => !alleles.length));
 
   const strict = converter.convert(input.files);
   assert(strict.issues.some(issue => issue.code === 'EMPTY_PROFILE' && issue.hard));

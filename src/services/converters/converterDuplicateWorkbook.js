@@ -2,6 +2,7 @@ const ExcelJS = require('exceljs');
 const JSZip = require('jszip');
 const { getImportWorkbookLayout, getImportWorkbookRow } = require('../../utils/importWorkbook');
 const { getLocusComparisonPresentation } = require('../../utils/locusComparisonPresentation');
+const { sortProfilesByObjectNumber } = require('../../utils/normalizedExcelLayout');
 const { isMissingAllele } = require('../../utils/alleleTokens');
 
 const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
@@ -18,7 +19,7 @@ function orderedEntries(profiles, groups, files) {
     for (const row of group) groupsByKey.set(row.profileKey, group);
   }
   const seen = new Set();
-  return profiles.flatMap(profile => {
+  return sortProfilesByObjectNumber(profiles).flatMap(profile => {
     const group = groupsByKey.get(profile.key);
     if (!group) return [{ profile }];
     if (seen.has(group)) return [];

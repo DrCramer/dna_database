@@ -3,6 +3,7 @@ const { extractExpertiseNumber } = require('./profileImportFormat');
 
 const detector = new LociTypeDetector();
 const sexTypes = new Set([LOCI_TYPES.Y_CHROMOSOME, LOCI_TYPES.X_CHROMOSOME, LOCI_TYPES.AMELOGENIN, LOCI_TYPES.Y_INDEL]);
+const objectNumberCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 
 function isSexLocus(locus) {
   return detector.getCanonicalLocusName(locus) === 'Yindel' || sexTypes.has(detector.detectLocusType(locus));
@@ -10,6 +11,10 @@ function isSexLocus(locus) {
 
 function orderNormalizedLoci(loci) {
   return [...loci.filter(locus => !isSexLocus(locus)), ...loci.filter(isSexLocus)];
+}
+
+function sortProfilesByObjectNumber(profiles) {
+  return [...profiles].sort((a, b) => objectNumberCollator.compare(a.objectNumber ?? '', b.objectNumber ?? ''));
 }
 
 function normalizedExcelFilename(profiles = []) {
@@ -29,4 +34,4 @@ function geneMapperExportFilename(sourceFilename) {
   return `${base}.xlsx`;
 }
 
-module.exports = { isSexLocus, orderNormalizedLoci, normalizedExcelFilename, geneMapperExportFilename };
+module.exports = { isSexLocus, orderNormalizedLoci, sortProfilesByObjectNumber, normalizedExcelFilename, geneMapperExportFilename };
