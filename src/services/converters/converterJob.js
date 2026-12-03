@@ -64,10 +64,27 @@ async function executeConverterJob({files,options,panels,operation},converter=ne
     const objectsPreview = packConverterPreview(patch, SPARSE_FORMAT);
     return { bytes: new TextEncoder().encode(JSON.stringify({ objectsPreview })), mime: 'application/json', auditFiles: [] };
   }
-  const converted=converter.convert(files,options,panels); // Presence/frequency checks are intentionally disabled.
+  const exportDuplicates = operation === 'export' && options.export?.duplicateNumbers === true;
+  const converted=converter.convert(files,options,panels,null,null,exportDuplicates); // Presence/frequency checks are intentionally disabled.
   const result=operation==='export'?applyExportSelection(converted,options.export?.profileSelection):converted;
   const legacy=legacyConverterResult(result);
   result.legacyCanImport=legacy.canImport;result.legacyCanUpload=legacy.canUpload;
+  if (exportDuplicates) {
+    const selected = new Set(result.profiles.map(profile => profile.key));
+    const groups = converted.duplicateGroups.map(group => group.filter(row => selected.has(row.profileKey)))
+      .filter(group => group.length > 1);
+    if (!groups.length) throw new ConversionError('В выбранных строках Excel нет повторяющихся номеров.', 'NO_DUPLICATE_NUMBERS', 409);
+    if (groups.some(group => group.some(row => [...row.calls.values()].some(call => call.text.length > 32767)))) {
+      throw new ConversionError('Значение превышает лимит ячейки Excel.', 'CONVERTER_CELL_TOO_LONG');
+    }
+    const { createConverterDuplicateWorkbook } = require('./converterDuplicateWorkbook');
+    return {
+      bytes: await createConverterDuplicateWorkbook(groups, result.files, options.export.hideEmptyLoci === true),
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      filename: 'Дубликаты_номеров.xlsx',
+      auditFiles: []
+    };
+  }
   const auditFiles=auditGeneMapperFiles(result, options, result !== converted);
   if(operation==='preview'){
     result.selectionFingerprint=selectionFingerprint(result);

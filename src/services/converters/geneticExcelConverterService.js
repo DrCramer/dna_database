@@ -5,6 +5,7 @@ const { parseProfileTable } = require('../workspace/importSourceService');
 const XLSX = require('xlsx');
 const { createHash } = require('node:crypto');
 const { createConverterRuleMatcher } = require('../../utils/converterRuleScope');
+const { groupDuplicateNumberSources } = require('../../utils/converterDuplicateNumbers');
 const { LociTypeDetector } = require("../../utils/lociTypeDetector");
 const { normalizeObjectName, geneticObjectKey, geneticProfileKey } = require("../../utils/profileImportFormat");
 const { normalizeAlleleValue } = require("../../utils/alleleNormalizer");
@@ -63,6 +64,41 @@ function appendTransferWorkbook(result, workbook, file, checksum, info, defaultY
 // Plain Excel profiles can be metadata-only in a personal workspace.
 function isProfileTable(sources) {
   return sources.every(source => !source.sourceFormat);
+}
+
+function captureDuplicateRows(result, objects) {
+  const rowsBySource = new Map(), invalidTransferLoci = new Map();
+  for (const issue of result.issues) {
+    if (!issue.hard || !issue.sourceCorrectionRequired || !issue.locus) continue;
+    if (!invalidTransferLoci.has(issue.profileKey)) invalidTransferLoci.set(issue.profileKey, new Set());
+    invalidTransferLoci.get(issue.profileKey).add(issue.locus);
+  }
+  const groups = groupDuplicateNumberSources(result.profiles).map(group => group.map(({ profile, source }) => {
+    const row = { profileKey: profile.key, objectNumber: profile.objectNumber, year: profile.year,
+      source, calls: new Map() };
+    if (profile.transfer) {
+      for (const locus of source.sourceLoci) {
+        const alleles = profile.strData[locus] || [];
+        row.calls.set(locus, { alleles: invalidTransferLoci.get(profile.key)?.has(locus) ? [] : alleles, text: alleles.join(',') });
+      }
+    } else {
+      rowsBySource.set(`${source.fileId}:${source.sheet}:${source.row}`, row);
+    }
+    return row;
+  }));
+  for (const object of objects.values()) {
+    if (!object.sources.some(source => rowsBySource.has(`${source.fileId}:${source.sheet}:${source.row}`))) continue;
+    for (const [locus, variants] of object.variants) for (const cell of variants) {
+      const row = rowsBySource.get(`${cell.fileId}:${cell.sourceSheet}:${cell.sourceRow}`);
+      if (!row) continue;
+      const text = cell.hard ? cell.rawValue : cell.alleles.join(',');
+      const previous = row.calls.get(locus);
+      if (!previous?.text) row.calls.set(locus, { alleles: cell.hard ? [] : cell.alleles, text });
+      else if (text && text !== previous.text) row.calls.set(locus, { alleles: [], text: `${previous.text} / ${text}` });
+      else if (cell.hard) previous.alleles = [];
+    }
+  }
+  return groups;
 }
 
 class GeneticExcelConverterService {
@@ -148,7 +184,7 @@ class GeneticExcelConverterService {
     };
   }
 
-  convert(files, options = {}, panels = [], referenceService = null, onlyProfileKeys = null) {
+  convert(files, options = {}, panels = [], referenceService = null, onlyProfileKeys = null, captureDuplicates = false) {
     if (!Array.isArray(files) || !files.length || files.length > 100) throw new ConversionError('Выберите от 1 до 100 файлов Excel или GeneMapper TXT.');
     if (files.some(file => !Buffer.isBuffer(file?.buffer))) throw new ConversionError('Некорректные файлы.');
     if (files.reduce((sum, file) => sum + file.buffer.length, 0) > 50 * 1024 * 1024) throw new ConversionError('Общий размер файлов превышает 50 МиБ.');
@@ -461,6 +497,7 @@ class GeneticExcelConverterService {
       medium: ambiguous.filter(item => item.reference.suggestedValue && item.reference.confidence === 'MEDIUM').length,
       insufficient: ambiguous.filter(item => !item.reference.suggestedValue || ['LOW', 'UNKNOWN'].includes(item.reference.confidence)).length };
     if (referenceService) result.referenceSets = referenceService.sets.map(({ index, values, ...set }) => set);
+    if (captureDuplicates) result.duplicateGroups = captureDuplicateRows(result, objects);
     finalizeGeneMapper(result);
     return result;
   }

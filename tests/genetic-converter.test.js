@@ -240,6 +240,48 @@ test('Конвертер сохраняет только выбранные об
   await assert.rejects(() => save([20]), /Некорректный выбор объектов/);
 });
 
+test('Отчёт конвертера сохраняет повторяющиеся строки рядом и выделяет сравнение локусов', async () => {
+  const ExcelJS = require('exceljs');
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const files = [file([
+    ['Объект', 'Год', 'TH01', 'D5S818', 'D21S11', 'FGA', 'TPOX'],
+    ['217-1', 2026, '7,9', '11,12', '29,30', '21,24', ''],
+    ['217-2', 2026, '6,9', '10,12', '28,31', '21,24', '8,9'],
+    ['217-1', 2026, '7,9', '11,14', '31,32', '?', ''],
+    ['217-1', 2025, '=1+2', '11,12', '29,30', '21,24', '']
+  ])];
+  const run = (operation, options = {}) => executeConverterJob({ files, operation, options });
+  const preview = JSON.parse(Buffer.from((await run('preview')).bytes).toString('utf8'));
+  assert.equal(preview.profiles.length, 3);
+  assert.equal(preview.duplicateGroups, undefined);
+  assert(preview.conflicts.some(issue => issue.hard));
+  await assert.rejects(() => run('export'), { code: 'UNRESOLVED_CONVERSION' });
+  const result = await run('export', { export: { duplicateNumbers: true, hideEmptyLoci: true } });
+  assert.equal(result.filename, 'Дубликаты_номеров.xlsx');
+  const report = new ExcelJS.Workbook();
+  await report.xlsx.load(result.bytes);
+  const sheet = report.getWorksheet('Дубликаты номеров');
+  assert.deepEqual(sheet.getRows(2, 3).map(row => [row.getCell(2).value, row.getCell(3).value, row.getCell(6).value]), [
+    ['217-1', 2026, 2], ['217-1', 2026, 4], ['217-1', 2025, 5]
+  ]);
+  assert.equal(sheet.getRow(1).values.includes('TPOX'), false);
+  assert.equal(sheet.rowCount, 4);
+  assert.equal(sheet.getCell('B3').fill.fgColor.argb, 'FFFFE7A8');
+  assert.equal(sheet.getCell('G3').value, 1);
+  const cell = locus => sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf(locus));
+  assert.equal(cell('TH01').fill.fgColor.argb, 'FF90EE90');
+  assert.equal(cell('D5S818').fill.fgColor.argb, 'FF9D8311');
+  assert.equal(cell('D5S818').value.richText[0].font.color.argb, 'FF1400E8');
+  assert.equal(cell('D21S11').fill.fgColor.argb, 'FFFFB6C1');
+  assert.equal(cell('FGA').fill?.fgColor, undefined);
+  const unrecognized = sheet.getRow(4).getCell(sheet.getRow(1).values.indexOf('TH01'));
+  assert.equal(unrecognized.value, '=1+2');
+  assert.equal(unrecognized.fill?.fgColor, undefined);
+  await assert.rejects(() => run('export', { export: { duplicateNumbers: true,
+    profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0] }
+  } }), { code: 'NO_DUPLICATE_NUMBERS' });
+});
+
 test('Y-InDel заголовки распознаются, одиночные значения сохраняются при импорте и экспорте', async () => {
   const markerNames = ['rs199815934', 'RS771783753', 'rs759551978'];
   const headers = ['Объект', 'TH01', 'D5S818', 'D21S11', ...markerNames];
