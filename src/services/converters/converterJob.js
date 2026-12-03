@@ -4,6 +4,8 @@ const {geneMapperExportResult}=require('./geneMapperSourceAdapter');
 const {normalizedExcelFilename}=require('../../utils/normalizedExcelLayout');
 const {createHash}=require('node:crypto');
 const {profileSources,selectConverterProfiles,legacyConverterResult}=require('../../utils/converterSelection');
+const { duplicateNumberExportPlan } = require('../../utils/converterDuplicateNumbers');
+const { FORMAT: IMPORT_V2 } = require('../../utils/objectImportV2');
 const JSZip=require('jszip');
 
 function selectionFingerprint(result) {
@@ -29,7 +31,7 @@ function applyExportSelection(result, selection) {
   return selectConverterProfiles(result, excludedIndices);
 }
 
-function auditGeneMapperFiles(result, options, selectionApplied) {
+function auditGeneMapperFiles(result, options, selectionApplied, highlighted) {
   const selectedSamples = new Map();
   if (selectionApplied) {
     for (const profile of result.profiles) for (const source of profile.sources) {
@@ -41,13 +43,17 @@ function auditGeneMapperFiles(result, options, selectionApplied) {
   return result.files.filter(file => file.geneMapper).map(file => {
     const selected = selectedSamples.get(file.id);
     const prepared = result.preparedFiles.find(item => item.fileId === file.id);
+    const exported = highlighted?.file?.id === file.id
+      ? new Set(highlighted.profiles.flatMap(profile => profile.sources.filter(source => source.fileId === file.id).map(source => source.geneMapper.sampleName)))
+      : null;
     const excludedObjects = file.geneMapper.samples.flatMap(sample => {
+      if (exported?.has(sample.sampleName)) return [];
       const excluded = selectionApplied && sample.exportable && !selected?.has(sample.sampleName);
       if (sample.exportable && !excluded) return [];
       return [{ name: sample.sampleName, category: sample.classification, status: excluded ? 'Снят с выбора' : sample.status }];
     });
     return { fileId: file.id, filename: file.name, year: file.year, panels: file.geneMapper.panelNames,
-      summary: { ...file.geneMapper.summary, readyProfiles: prepared.profiles },
+      summary: { ...file.geneMapper.summary, readyProfiles: prepared.profiles, ...(exported && { exportedProfiles: exported.size }) },
       haploidDuplicatesConfirmed: options.files?.[file.id]?.confirmHaploidDuplicates === true, excludedObjects };
   });
 }
@@ -64,26 +70,37 @@ async function executeConverterJob({files,options,panels,operation},converter=ne
     const objectsPreview = packConverterPreview(patch, SPARSE_FORMAT);
     return { bytes: new TextEncoder().encode(JSON.stringify({ objectsPreview })), mime: 'application/json', auditFiles: [] };
   }
-  const exportDuplicates = operation === 'export' && options.export?.duplicateNumbers === true;
-  const converted=converter.convert(files,options,panels,null,null,exportDuplicates); // Presence/frequency checks are intentionally disabled.
+  const highlightDuplicates = operation === 'export' && options.export?.highlightDuplicates === true;
+  const converted=converter.convert(files,options,panels,null,null,highlightDuplicates); // Presence/frequency checks are intentionally disabled.
   const result=operation==='export'?applyExportSelection(converted,options.export?.profileSelection):converted;
   const legacy=legacyConverterResult(result);
   result.legacyCanImport=legacy.canImport;result.legacyCanUpload=legacy.canUpload;
-  if (exportDuplicates) {
-    const selected = new Set(result.profiles.map(profile => profile.key));
-    const groups = converted.duplicateGroups.map(group => group.filter(row => selected.has(row.profileKey)))
-      .filter(group => group.length > 1);
-    if (!groups.length) throw new ConversionError('В выбранных профилях нет распознанных повторов номеров.', 'NO_DUPLICATE_NUMBERS', 409);
-    if (groups.some(group => group.some(row => [...row.calls.values()].some(call => call.text.length > 32767)))) {
-      throw new ConversionError('Значение превышает лимит ячейки Excel.', 'CONVERTER_CELL_TOO_LONG');
+  if (highlightDuplicates) {
+    const fileId = options.export.fileId;
+    const plan = duplicateNumberExportPlan(result, fileId);
+    if (plan.groups.length) {
+      if (!plan.ready) throw new ConversionError('Проверьте замечания к файлу перед выгрузкой.', 'UNRESOLVED_CONVERSION', 409);
+      const groups = converted.duplicateGroups.map(group => group.filter(row =>
+        plan.duplicateKeys.has(row.profileKey) && (!fileId || row.source.fileId === fileId))).filter(group => group.length > 1);
+      const sourceFormat = plan.file ? 'GENEMAPPER_TXT' : plan.profiles.some(profile => profile.transfer) ? IMPORT_V2 : undefined;
+      const loci = plan.file ? [...new Set([...plan.profiles.flatMap(profile => profile.panelLoci), ...plan.file.sourceLoci])]
+        : result.exportLoci || result.catalogLoci;
+      const filename = plan.file ? result.preparedFiles.find(file => file.fileId === fileId).filename : normalizedExcelFilename(plan.profiles);
+      const { createConverterHighlightedWorkbook } = require('./converterDuplicateWorkbook');
+      try {
+        const bytes = await createConverterHighlightedWorkbook({
+          profiles: plan.profiles, groups, files: result.files, loci, importFormat: result.importFormat,
+          sourceFormat, hideEmptyLoci: options.export.hideEmptyLoci === true
+        });
+        return { bytes, filename, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          auditFiles: auditGeneMapperFiles(result, options, result !== converted, plan) };
+      } catch (error) {
+        if (error instanceof RangeError && error.message === 'Значение превышает лимит ячейки Excel.') {
+          throw new ConversionError(error.message, 'CONVERTER_CELL_TOO_LONG');
+        }
+        throw error;
+      }
     }
-    const { createConverterDuplicateWorkbook } = require('./converterDuplicateWorkbook');
-    return {
-      bytes: await createConverterDuplicateWorkbook(groups, result.files, options.export.hideEmptyLoci === true),
-      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      filename: 'Дубликаты_номеров.xlsx',
-      auditFiles: []
-    };
   }
   const auditFiles=auditGeneMapperFiles(result, options, result !== converted);
   if(operation==='preview'){

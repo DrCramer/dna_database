@@ -240,7 +240,7 @@ test('Конвертер сохраняет только выбранные об
   await assert.rejects(() => save([20]), /Некорректный выбор объектов/);
 });
 
-test('Отчёт конвертера сохраняет повторяющиеся строки рядом и выделяет сравнение локусов', async () => {
+test('Обычный XLSX конвертера сохраняет все объекты и выделяет соседние повторы', async () => {
   const ExcelJS = require('exceljs');
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const files = [file([
@@ -256,18 +256,21 @@ test('Отчёт конвертера сохраняет повторяющие�
   assert.equal(preview.duplicateGroups, undefined);
   assert(preview.conflicts.some(issue => issue.hard));
   await assert.rejects(() => run('export'), { code: 'UNRESOLVED_CONVERSION' });
-  const result = await run('export', { export: { duplicateNumbers: true, hideEmptyLoci: true } });
-  assert.equal(result.filename, 'Дубликаты_номеров.xlsx');
+  const result = await run('export', { export: { highlightDuplicates: true, hideEmptyLoci: true } });
+  assert.equal(result.filename, '217-2025_217-2026.xlsx');
   const report = new ExcelJS.Workbook();
   await report.xlsx.load(result.bytes);
-  const sheet = report.getWorksheet('Дубликаты номеров');
-  assert.deepEqual(sheet.getRows(2, 3).map(row => [row.getCell(2).value, row.getCell(3).value, row.getCell(6).value]), [
-    ['217-1', 2026, 2], ['217-1', 2026, 4], ['217-1', 2025, 5]
+  const sheet = report.getWorksheet('Импорт');
+  assert.equal(report.worksheets.length, 1);
+  assert.deepEqual(sheet.getRows(2, 4).map(row => [row.getCell(1).value, row.getCell(2).value]), [
+    ['217-1', '2026'], ['217-1', '2026'], ['217-1', '2025'], ['217-2', '2026']
   ]);
-  assert.equal(sheet.getRow(1).values.includes('TPOX'), false);
-  assert.equal(sheet.rowCount, 4);
-  assert.equal(sheet.getCell('B3').fill.fgColor.argb, 'FFFFE7A8');
-  assert.equal(sheet.getCell('G3').value, 1);
+  const column = locus => sheet.getColumn(sheet.getRow(1).values.indexOf(locus));
+  assert.equal(column('TPOX').hidden, false);
+  assert.equal(column('vWA').hidden, true);
+  assert.equal(sheet.rowCount, 5);
+  assert.equal(sheet.getCell('A3').fill.fgColor.argb, 'FFFFE7A8');
+  assert.equal(sheet.getCell('A5').fill?.fgColor, undefined);
   const cell = locus => sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf(locus));
   assert.equal(cell('TH01').fill.fgColor.argb, 'FF90EE90');
   assert.equal(cell('D5S818').fill.fgColor.argb, 'FF9D8311');
@@ -277,9 +280,11 @@ test('Отчёт конвертера сохраняет повторяющие�
   const unrecognized = sheet.getRow(4).getCell(sheet.getRow(1).values.indexOf('TH01'));
   assert.equal(unrecognized.value, '=1+2');
   assert.equal(unrecognized.fill?.fgColor, undefined);
-  await assert.rejects(() => run('export', { export: { duplicateNumbers: true,
-    profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0] }
-  } }), { code: 'NO_DUPLICATE_NUMBERS' });
+  const withoutDuplicates = await run('export', { export: { highlightDuplicates: true,
+    profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0, 2] }
+  } });
+  const plain = XLSX.read(withoutDuplicates.bytes, { type: 'buffer' });
+  assert.deepEqual(XLSX.utils.sheet_to_json(plain.Sheets.Импорт).map(row => row.Объект), ['217-2']);
 });
 
 test('Y-InDel заголовки распознаются, одиночные значения сохраняются при импорте и экспорте', async () => {

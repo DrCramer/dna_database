@@ -27,7 +27,7 @@ function convert(source, settings = {}, options = {}, panels = []) {
 }
 function output(result) { return geneMapperExportResult(result, result.files[0].id); }
 
-test('Отчёт повторов GeneMapper сравнивает отдельные серии и показывает реальные строки TXT', async () => {
+test('Обычная выгрузка GeneMapper включает отдельные серии и остальные профили', async () => {
   const ExcelJS = require('exceljs');
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const { groupDuplicateNumberSources } = require('../src/utils/converterDuplicateNumbers');
@@ -43,19 +43,28 @@ test('Отчёт повторов GeneMapper сравнивает отдельн
   const preview = JSON.parse(Buffer.from((await executeConverterJob({ files, options, operation: 'preview' })).bytes).toString('utf8'));
   const groups = groupDuplicateNumberSources(preview.profiles);
   assert.deepEqual(groups.map(group => group.map(({ source }) => source.geneMapper.reportRow)), [[2, 8]]);
-  const report = await executeConverterJob({ files, operation: 'export', options: { ...options, export: { duplicateNumbers: true } } });
+  const fileId = preview.files[0].id;
+  const report = await executeConverterJob({ files, operation: 'export', options: { ...options, export: { highlightDuplicates: true, fileId } } });
+  assert.equal(report.filename, 'SYN-repeated.xlsx');
+  assert.equal(XLSX.read(report.bytes, { type: 'buffer' }).Custprops.DNAProfileSourceFormat, GENEMAPPER_FORMAT);
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(report.bytes);
-  const sheet = book.getWorksheet('Дубликаты номеров');
-  assert.equal(sheet.rowCount, 3);
-  assert.deepEqual(sheet.getRows(2, 2).map(row => [row.getCell(2).value, row.getCell(6).value]), [['265-27', 2], ['265-27', 8]]);
+  const sheet = book.getWorksheet('Импорт');
+  assert.equal(book.worksheets.length, 1);
+  assert.equal(sheet.rowCount, 5);
+  assert.deepEqual(sheet.getRows(2, 4).map(row => row.getCell(1).value), ['265-27', '265-27', '265-28', '265-29']);
   const cell = locus => sheet.getRow(3).getCell(sheet.getRow(1).values.indexOf(locus));
   assert.equal(cell('TH01').fill.fgColor.argb, 'FF90EE90');
   assert.equal(cell('TPOX').fill.fgColor.argb, 'FF9D8311');
   assert.equal(cell('D21S11').fill.fgColor.argb, 'FFFFB6C1');
-  await assert.rejects(() => executeConverterJob({ files, operation: 'export', options: { ...options, export: {
-    duplicateNumbers: true, profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0] }
-  } } }), { code: 'NO_DUPLICATE_NUMBERS' });
+  const selected = await executeConverterJob({ files, operation: 'export', options: { ...options, export: {
+    highlightDuplicates: true, fileId, profileSelection: { fingerprint: preview.selectionFingerprint, excludedIndices: [0] }
+  } } });
+  const selectedBook = XLSX.read(selected.bytes, { type: 'buffer' });
+  assert.deepEqual(XLSX.utils.sheet_to_json(selectedBook.Sheets.Импорт).map(row => row.Объект), ['265-28', '265-29']);
+  const forImport = await executeConverterJob({ files, operation: 'export', options: { ...options, export: { fileId } } });
+  const importBook = XLSX.read(forImport.bytes, { type: 'buffer' });
+  assert.deepEqual(XLSX.utils.sheet_to_json(importBook.Sheets.Импорт).map(row => row.Объект), ['265-28', '265-29']);
 });
 
 test('Выбор объектов GeneMapper действует для отдельного Excel и архива', async () => {
