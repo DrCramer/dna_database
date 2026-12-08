@@ -101,6 +101,51 @@ test('Скачивание GeneMapper с замечаниями сохраняе
   assert.deepEqual(readRows(selected).map(record => record.Объект), ['265-28']);
 });
 
+test('GeneMapper без заголовков сохраняет первую строку, пустой профиль и подсвечивает ошибку в Excel', async () => {
+  const ExcelJS = require('exceljs');
+  const { executeConverterJob } = require('../src/services/converters/converterJob');
+  const buffer = Buffer.from([
+    '\uFEFF265-28\tD8S1179\tYF\t\t\t\t',
+    '',
+    '265-27\tD8S1179\t\t\t\t\t',
+    '265-29\tD8S1179\t10\t11.1\t12\t13\t14',
+    '265-29\tTH01\t7\t9',
+    '265-29\tD21S11\t29\t30'
+  ].join('\r\n'));
+  assert.equal(detectSourceFormat(buffer).headerless, true);
+  const files = [{ originalname: 'synthetic.txt', buffer }];
+  const options = { lazyFiles: true, usePanels: false };
+  const preview = await executeConverterJob({ files, options, operation: 'preview' });
+  const result = JSON.parse(Buffer.from(preview.bytes).toString('utf8'));
+  assert.equal(result.files[0].geneMapper.originalRows, 5);
+  const issue = result.issues.find(entry => entry.hard && entry.locus === 'D8S1179' && entry.objectNumber === '265-28');
+  assert.ok(issue);
+  assert.equal(issue.sourceRow, 1);
+  assert.equal(issue.rawValue, 'YF');
+
+  const report = await executeConverterJob({ files, operation: 'export', options: { ...options, export: {
+    fileId: result.files[0].id, highlightDuplicates: true, preserveErrors: true
+  } } });
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(report.bytes);
+  const sheet = book.getWorksheet('Импорт');
+  const locusColumn = sheet.getRow(1).values.indexOf('D8S1179');
+  assert.deepEqual(sheet.getRows(2, 3).map(entry => [entry.getCell(1).text, entry.getCell(locusColumn).text]), [
+    ['265-27', ''], ['265-28', 'YF'], ['265-29', '10,11.1,12,13,14']
+  ]);
+  assert.equal(sheet.getRow(3).getCell(locusColumn).fill.fgColor.argb, 'FFFFD8B5');
+});
+
+test('Определение GeneMapper без заголовков отклоняет неоднозначную разметку', () => {
+  for (const text of [
+    'Sample Name\tMarker\tAllele 1\n265-27\tTH01\t7',
+    '265-27\t7\t9',
+    '265-27\tTH01\t7\t9\t10\t11\t12\tExtra'
+  ]) {
+    assert.throws(() => detectSourceFormat(Buffer.from(text)), /распознать структуру GeneMapper TXT/);
+  }
+});
+
 test('Выбор объектов GeneMapper действует для отдельного Excel и архива', async () => {
   const { executeConverterJob } = require('../src/services/converters/converterJob');
   const { parseFiles } = require('../src/services/workspace/importSourceService');

@@ -7,6 +7,8 @@ const GENEMAPPER_FORMAT = 'GENEMAPPER_TXT';
 const detector = new LociTypeDetector();
 const headerName = value => String(value).trim().toLowerCase().replace(/\s+/g, ' ');
 const required = ['sample name', 'marker', 'allele 1'];
+const alleleHeaders = Array.from({ length: 5 }, (_, i) => `allele ${i + 1}`);
+const headerlessColumns = ['sample name', 'marker', ...alleleHeaders];
 
 function decodeText(buffer, encoding = 'auto') {
   if (!Buffer.isBuffer(buffer) || buffer.length > 10 * 1024 * 1024) throw new Error('TXT должен быть не больше 10 МиБ.');
@@ -48,9 +50,18 @@ function detectGeneMapperTxt(buffer, options = {}) {
   const headers = (rows[0]?.values || []).map(headerName);
   if (!required.every(name => headers.filter(header => header === name).length === 1)
     || !['allele 2', 'status', 'panel'].some(name => headers.includes(name))) {
+    // Infer only the positional layout. Allele validation happens after parsing,
+    // so an invalid call or an empty profile cannot hide an otherwise valid row.
+    if (options.allowHeaderless && rows.length && rows.every(({ values }) =>
+      detector.getCanonicalLocusName(values[1]) &&
+      !values.slice(headerlessColumns.length).some(value => value.trim()))) {
+      if (rows.length > 50000) throw new Error('В TXT более 50 000 строк данных.');
+      return { format: GENEMAPPER_FORMAT, confidence: 'HIGH', encoding: decoded.encoding,
+        headers: headerlessColumns, rows, headerless: true };
+    }
     throw new Error('Не удалось распознать структуру GeneMapper TXT.');
   }
-  for (const name of [...required, 'sample type', 'panel', 'status', ...Array.from({ length: 5 }, (_, i) => `allele ${i + 1}`)]) {
+  for (const name of [...required, 'sample type', 'panel', 'status', ...alleleHeaders]) {
     if (headers.filter(header => header === name).length > 1) throw new Error(`Повторяющаяся колонка GeneMapper: ${name}.`);
   }
   return { format: GENEMAPPER_FORMAT, confidence: 'HIGH', encoding: decoded.encoding, headers, rows };
@@ -82,10 +93,11 @@ function classifySample(name, types) {
 function parseGeneMapperTxt(buffer, options = {}) {
   const detected = detectGeneMapperTxt(buffer, options);
   const { headers, rows } = detected;
+  const dataRows = detected.headerless ? rows : rows.slice(1);
   const sampleTypeInferred = !headers.includes('sample type');
   const get = (row, name) => String(row[headers.indexOf(name)] ?? '').trim();
   const samples = new Map(), markers = new Map(), issues = [];
-  for (const { values, line } of rows.slice(1)) {
+  for (const { values, line } of dataRows) {
     if (values.length > headers.length && values.slice(headers.length).some(value => value.trim())) throw new Error(`Лишние значения за пределами шапки TXT в строке ${line}.`);
     const name = get(values, 'sample name'), marker = get(values, 'marker');
     if (!name || name.length > 100 || /[\r\n\t]/.test(name)) throw new Error(`Некорректный Sample Name в строке ${line}: нужен полный номер длиной до 100 символов.`);
@@ -115,7 +127,7 @@ function parseGeneMapperTxt(buffer, options = {}) {
   });
   return { sourceFormat: GENEMAPPER_FORMAT, sourceFilename: options.filename || '', encoding: detected.encoding, sampleTypeInferred,
     panelNames: [...new Set(result.flatMap(sample => sample.panelNames))], markers: [...markers.values()], samples: result,
-    issues, rowCount: rows.length - 1, suggestedYear: suggestGeneMapperYear(options.filename), summary: { totalSamples: result.length,
+    issues, rowCount: dataRows.length, suggestedYear: suggestGeneMapperYear(options.filename), summary: { totalSamples: result.length,
       ordinarySamples: result.filter(sample => sample.classification.category === 'sample').length,
       ladders: result.filter(sample => sample.classification.category === 'ladder').length,
       controls: result.filter(sample => sample.classification.category === 'control').length,

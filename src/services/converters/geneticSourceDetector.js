@@ -112,7 +112,7 @@ function ngsHeader(sheet, required, selectedRow) {
 
 function detectSourceFormat(workbook, settings = {}) {
   if (Buffer.isBuffer(workbook)) {
-    const { rows, headers, ...detection } = detectGeneMapperTxt(workbook, settings);
+    const { rows, headers, ...detection } = detectGeneMapperTxt(workbook, { ...settings, allowHeaderless: true });
     return detection;
   }
   const results = workbook.SheetNames.filter(name => name.trim().toLowerCase() === 'result');

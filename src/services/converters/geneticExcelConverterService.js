@@ -132,7 +132,7 @@ class GeneticExcelConverterService {
 
   readSource(buffer, settings, filename, checksum) {
     if (/\.txt$/i.test(filename || '')) {
-      const geneMapper = parseGeneMapperTxt(buffer, { filename, encoding: settings.encoding });
+      const geneMapper = parseGeneMapperTxt(buffer, { filename, encoding: settings.encoding, allowHeaderless: true });
       return { detection: { format: sourceDetector.GENEMAPPER_FORMAT, confidence: 'HIGH' }, geneMapper };
     }
     const workbookKey = checksum ?? createHash('sha256').update(buffer).digest('hex');
