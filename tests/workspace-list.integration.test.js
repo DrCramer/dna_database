@@ -29,8 +29,10 @@ test('Workspace list: 3000 profiles with search history retain proof freshness, 
       SELECT $1,p.id,p.analysis_revision,repeat('a',64),'CHECKED','{"internal":true,"master":true,"staff":true}'::jsonb FROM dna_profiles p WHERE p.id=ANY($2::uuid[])`, [row.id, selected.map(p => p.id)]);
     return row.id;
   }
-  for (let i = 0; i < 12; i++) await run('complete', 'manual', 100 + i);
-  const complete = await run('complete', 'night', 10);
+  const recentProfiles = ids.filter((_, index) => index !== 2 && index !== 3);
+  const older = await run('complete', 'manual', 130, [ids[2]]);
+  for (let i = 0; i < 12; i++) await run('complete', 'manual', 100 + i, recentProfiles);
+  const complete = await run('complete', 'night', 10, recentProfiles);
   await run('failed', 'night', 2); // failed night attempts must not replace complete proofs
   const failed = await run('failed', 'manual', 1, [ids[0]]);
   await pool.query('UPDATE workspace_search_profiles SET analysis_revision=analysis_revision-1 WHERE search_run_id=$1 AND profile_id=$2', [complete, ids[1].id]);
@@ -48,7 +50,11 @@ test('Workspace list: 3000 profiles with search history retain proof freshness, 
   assert.equal(data.profiles.find(p => p.id === ids[0].id).searchRunId, failed);
   assert.equal(data.profiles.find(p => p.id === ids[0].id).searchState, 'STALE');
   assert.equal(data.profiles.find(p => p.id === ids[1].id).searchState, 'STALE');
-  assert(data.profiles.filter(p => ![ids[0].id, ids[1].id].includes(p.id)).every(p => p.searchRunId === complete && p.searchState === 'CHECKED'));
+  assert.equal(data.profiles.find(p => p.id === ids[2].id).searchRunId, older);
+  assert.equal(data.profiles.find(p => p.id === ids[2].id).searchState, 'CHECKED');
+  assert.equal(data.profiles.find(p => p.id === ids[3].id).searchState, 'NOT_CHECKED');
+  const specialIds = new Set(ids.slice(0, 4).map(p => p.id));
+  assert(data.profiles.filter(p => !specialIds.has(p.id)).every(p => p.searchRunId === complete && p.searchState === 'CHECKED'));
   assert.deepEqual(data.profiles[0].strData.D21S11, ['30', '*', '?']);
   assert.equal(first.data.hasMore, true);
   assert.equal(first.data.profiles.length, 50);
@@ -56,6 +62,10 @@ test('Workspace list: 3000 profiles with search history retain proof freshness, 
   assert.deepEqual(table.data.profiles, data.profiles.map(({ provenance, ...row }) => ({ ...row, sourceFilename: provenance.sourceFilename })));
   assert.equal(table.data.profiles.find(row => row.objectNumber === 'SYN-1').assignedNumber, 'R-1');
   assert(table.bytes < legacy.bytes / 2);
+  for (let i = 0; i < 4; i++) await run('complete', 'manual', 0, [ids[0]]);
+  const sparseLegacy = await service.list(user);
+  const sparseTable = await service.list(user, { table: true });
+  assert.deepEqual(sparseTable.profiles, sparseLegacy.profiles.map(({ provenance, ...row }) => ({ ...row, sourceFilename: provenance.sourceFilename })));
   await assert.rejects(service.list({ ...user, is_active: false }), e => e.status === 403);
   await assert.rejects(service.list({ ...user, is_active: false }, { table: true, firstPage: true }), e => e.status === 403);
   const other = (await pool.query("INSERT INTO users(username,password_hash,role,organization_id) VALUES($1,'synthetic','user_analyst',$2) RETURNING id,organization_id,role,is_active", ['SYN-other-' + randomUUID(), org])).rows[0];

@@ -73,10 +73,10 @@ class WorkspaceService {
   constructor(databasePool = pool) {
     this.pool = databasePool;
   }
-  async transaction(fn) {
+  async transaction(fn, { readOnly = false } = {}) {
     const c = await this.pool.connect();
     try {
-      await c.query('BEGIN');
+      await c.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       const result = await fn(c);
       await c.query('COMMIT');
       return result;
@@ -109,14 +109,14 @@ class WorkspaceService {
       AND ((x.destination='master' AND EXISTS(SELECT 1 FROM master_array_profiles target WHERE target.id=x.published_id AND target.source_workspace_profile_id=p.id AND target.is_active=true))
         OR (x.destination='staff' AND EXISTS(SELECT 1 FROM staff_profiles target WHERE target.id=x.published_id AND target.source_workspace_profile_id=p.id AND target.is_active=true)))`;
     // Resolve publications once for the table, and filter before taking the first 50 rows.
-    const tablePublications = table ? `WITH profile_publications AS (
+    const tablePublications = `profile_publications AS (
       SELECT DISTINCT ON (p.id) p.id AS profile_id,x.published_id,x.destination,undo.approval_id IS NOT NULL AS rolled_back
       FROM workspace_publications x
       JOIN dna_profiles p ON ${activePublication}
       LEFT JOIN workspace_master_rollbacks undo ON undo.approval_id=x.master_approval_id
       WHERE ${profileScope} AND x.organization_id=$3
       ORDER BY p.id,x.created_at DESC,x.id DESC
-    )` : '';
+    )`;
     const publishedFilter = table ? `AND NOT EXISTS (
       SELECT 1 FROM profile_publications pub WHERE pub.profile_id=p.id AND pub.destination='master' AND NOT pub.rolled_back
     )` : '';
@@ -127,12 +127,53 @@ class WorkspaceService {
     const runScope = `x.workspace_id=$1 AND x.owner_id=$2 AND x.organization_id=$3 ${nightFilter}`;
     const proofColumns = `sp.profile_id,sp.analysis_revision proof_revision,sp.state proof_state,sp.stages proof_stages,
       x.id,x.state,x.algorithm_version,x.completed_at,x.workspace_revision,x.master_revision,x.staff_revision`;
-    const proof = firstPage ? `LATERAL (
-      SELECT ${proofColumns}
+    const latestProofForProfile = `SELECT ${proofColumns}
       FROM workspace_search_runs x JOIN workspace_search_profiles sp ON sp.search_run_id=x.id AND sp.profile_id=p.id
-      WHERE ${runScope}
-      ORDER BY x.started_at DESC,x.id DESC LIMIT 1
-    ) s ON true` : `(
+      WHERE ${runScope} ORDER BY x.started_at DESC,x.id DESC LIMIT 1`;
+    const fullTable = table && !firstPage;
+    // Recent runs usually cover the visible array. Resolve them first so that a
+    // newer partial or failed comparison doesn't force a scan of all history.
+    const tableProofs = `WITH visible_profiles AS MATERIALIZED (
+      SELECT unnest($4::uuid[]) AS id
+    ), recent_search_runs AS MATERIALIZED (
+      SELECT x.id,x.state,x.algorithm_version,x.started_at,x.completed_at,x.workspace_revision,x.master_revision,x.staff_revision
+      FROM workspace_search_runs x WHERE ${runScope} ORDER BY x.started_at DESC,x.id DESC LIMIT 4
+    ), recent_proof_keys AS MATERIALIZED (
+      SELECT DISTINCT ON (sp.profile_id) sp.profile_id,x.id AS search_run_id
+      FROM recent_search_runs x CROSS JOIN LATERAL (
+        SELECT sp.profile_id
+        FROM workspace_search_profiles sp WHERE sp.search_run_id=x.id OFFSET 0
+      ) sp
+      JOIN visible_profiles p ON p.id=sp.profile_id
+      ORDER BY sp.profile_id,x.started_at DESC,x.id DESC
+    ), recent_search_proofs AS (
+      SELECT ${proofColumns}
+      FROM recent_proof_keys k JOIN recent_search_runs x ON x.id=k.search_run_id
+      CROSS JOIN LATERAL (
+        SELECT sp.profile_id,sp.analysis_revision,sp.state,sp.stages FROM workspace_search_profiles sp
+        WHERE sp.search_run_id=k.search_run_id AND sp.profile_id=k.profile_id OFFSET 0
+      ) sp
+    ), profiles_without_latest_proof AS MATERIALIZED (
+      SELECT p.id FROM visible_profiles p LEFT JOIN recent_proof_keys k ON k.profile_id=p.id WHERE k.profile_id IS NULL
+    ), missing_proof_count AS (
+      SELECT count(*) AS total FROM profiles_without_latest_proof
+    ), older_search_proofs AS (
+      SELECT DISTINCT ON (sp.profile_id) ${proofColumns}
+      FROM workspace_search_runs x JOIN workspace_search_profiles sp ON sp.search_run_id=x.id
+      JOIN profiles_without_latest_proof p ON p.id=sp.profile_id
+      WHERE ${runScope} AND (SELECT total FROM missing_proof_count) > ${pageSize}
+        AND x.id NOT IN (SELECT id FROM recent_search_runs)
+      ORDER BY sp.profile_id,x.started_at DESC,x.id DESC
+    )
+    SELECT profile_id, proof_revision, proof_state, proof_stages, id AS search_id, state AS run_state,
+      algorithm_version, completed_at AS search_completed_at, workspace_revision AS run_workspace_revision, master_revision, staff_revision
+    FROM (
+      SELECT * FROM recent_search_proofs
+      UNION ALL SELECT s.* FROM profiles_without_latest_proof p CROSS JOIN LATERAL (${latestProofForProfile}) s
+        WHERE (SELECT total FROM missing_proof_count) <= ${pageSize}
+      UNION ALL SELECT * FROM older_search_proofs
+    ) history`;
+    const proof = firstPage ? `LATERAL (${latestProofForProfile}) s ON true` : `(
       SELECT DISTINCT ON (sp.profile_id) ${proofColumns}
       FROM workspace_search_runs x JOIN workspace_search_profiles sp ON sp.search_run_id=x.id
       WHERE ${runScope}
@@ -144,20 +185,41 @@ class WorkspaceService {
     const provenance = table ? `CASE WHEN p.provenance ? 'assignedNumber'
       THEN jsonb_build_object('assignedNumber',p.provenance->'assignedNumber') ELSE p.provenance END provenance,
       p.provenance->>'sourceFilename' source_filename` : 'p.provenance';
-    const {
-      rows
-    } = await this.pool.query(`${tablePublications}
- SELECT p.id,p.internal_number,p.sample_name,p.import_format,p.year,p.expertise_type,p.full_name,p.registration_number,p.comment,p.str_data,p.analysis_revision,${provenance},pub.published_id,pub.destination,s.id search_id,s.state run_state,s.algorithm_version,CASE WHEN s.proof_revision=p.analysis_revision THEN s.proof_state END proof_state,CASE WHEN s.proof_revision=p.analysis_revision THEN s.proof_stages END proof_stages,s.completed_at search_completed_at,approval.id approval_id,approval.effective_state approval_state,approval.effective_comment decision_comment,approval.effective_decided_at decided_at,approval.submitted_at,approval.decider_name,
- s.workspace_revision run_workspace_revision,s.master_revision,s.staff_revision,rv.master_revision current_master_revision,rv.staff_revision current_staff_revision
+    const proofFields = `s.id search_id,s.state run_state,s.algorithm_version,
+ CASE WHEN s.proof_revision=p.analysis_revision THEN s.proof_state END proof_state,
+ CASE WHEN s.proof_revision=p.analysis_revision THEN s.proof_stages END proof_stages,s.completed_at search_completed_at,
+ s.workspace_revision run_workspace_revision,s.master_revision,s.staff_revision,`;
+    const profileQuery = `${table ? `WITH ${tablePublications}` : ''}
+ SELECT p.id,p.internal_number,p.sample_name,p.import_format,p.year,p.expertise_type,p.full_name,p.registration_number,p.comment,p.str_data,p.analysis_revision,${provenance},pub.published_id,pub.destination,
+ ${fullTable ? '' : proofFields}
+ approval.id approval_id,approval.effective_state approval_state,approval.effective_comment decision_comment,approval.effective_decided_at decided_at,approval.submitted_at,approval.decider_name,
+ rv.master_revision current_master_revision,rv.staff_revision current_staff_revision
  FROM ${profiles} p JOIN workspace_reference_versions rv ON rv.organization_id=p.organization_id
  ${publicationJoin}
- LEFT JOIN ${proof}
+ ${fullTable ? '' : `LEFT JOIN ${proof}`}
  LEFT JOIN LATERAL(SELECT a.id,a.submitted_at,CASE WHEN undo.approval_id IS NULL THEN a.state ELSE 'rolled_back' END effective_state,
    COALESCE(undo.reason,a.decision_comment) effective_comment,COALESCE(undo.rolled_back_at,a.decided_at) effective_decided_at,
    COALESCE(NULLIF(u.display_name,''),u.username) decider_name
    FROM workspace_master_approval_items i JOIN workspace_master_approvals a ON a.id=i.approval_id
    LEFT JOIN workspace_master_rollbacks undo ON undo.approval_id=a.id LEFT JOIN users u ON u.id=COALESCE(undo.rolled_back_by,a.decided_by) WHERE i.profile_id=p.id ORDER BY a.submitted_at DESC,a.id DESC LIMIT 1) approval ON true
- ${firstPage ? '' : `WHERE ${profileScope} ${publishedFilter}`} ORDER BY p.upload_date,p.id`, [w.id, user.id, user.organization_id]);
+ ${firstPage ? '' : `WHERE ${profileScope} ${publishedFilter}`} ORDER BY p.upload_date,p.id`;
+    const scope = [w.id, user.id, user.organization_id];
+    const rows = fullTable ? await this.transaction(async c => {
+      // Fetch both sets in one snapshot without sorting wide genotype rows together with search history.
+      // The cost of the rarely used history branch can trigger compilation even when it has no rows to process.
+      await c.query('SET LOCAL jit = off');
+      const { rows: profiles } = await c.query(profileQuery, scope);
+      if (!profiles.length) return profiles;
+      const { rows: proofs } = await c.query(tableProofs, [...scope, profiles.map(p => p.id)]);
+      const byProfile = new Map(proofs.map(proof => [proof.profile_id, proof]));
+      for (const p of profiles) {
+        const proof = byProfile.get(p.id);
+        if (!proof) continue;
+        Object.assign(p, proof);
+        if (proof.proof_revision !== p.analysis_revision) p.proof_state = p.proof_stages = null;
+      }
+      return profiles;
+    }, { readOnly: true }) : (await this.pool.query(profileQuery, scope)).rows;
     const { ALGORITHM_VERSION } = require('./workspaceSearchService');
     const currentSearch = p => p.run_state === 'complete' && p.search_completed_at &&
       p.algorithm_version === ALGORITHM_VERSION && p.run_workspace_revision === w.analysis_revision &&
@@ -191,7 +253,7 @@ class WorkspaceService {
           approvalId: p.approval_id, approvalState: p.approval_state, decisionComment: p.decision_comment, decidedAt: p.decided_at, submittedAt: p.submitted_at, deciderName: p.decider_name,
           publishedId: p.published_id,
           destination: p.destination,
-          searchRunId: p.search_id,
+          searchRunId: p.search_id ?? null,
           searchState,
           readyForMasterApproval: p.expertise_type !== 'staff' && !!currentSearch(p) &&
             isMasterApprovalProof(p.proof_state, p.proof_stages, searchState !== 'NO_GENOTYPE'),

@@ -352,7 +352,7 @@ export default function WorkspacePage({
   useEffect(() => {
     setPage(current => Math.min(current, Math.max(0, Math.ceil(visible.length / 50) - 1)));
   }, [visible.length]);
-  const included = rows.filter(row => isImport ? row.included : selected.has(row.id)),
+  const included = useMemo(() => rows.filter(row => isImport ? row.included : selected.has(row.id)), [rows, isImport, selected]),
     countEmpty = rs => rs.filter(row => !Object.values(row.strData || {}).some(a => a.length)).length;
   const loci = useMemo(() => isImport ? [] : orderNormalizedLoci(getAnalysisLoci(rows)), [isImport, rows]);
   function sortHeader(field, label, className) {
@@ -755,14 +755,14 @@ export default function WorkspacePage({
   const showStaff = rows.some(row => row.expertiseType === 'staff' || row.fullName);
   const showAssignedNumber = rows.some(row => row.expertiseType === 'chs' || !row.expertiseType && row.assignedNumber);
   const staffNameCandidates = isImport ? affected.filter(canTransferStaffName) : [];
-  const readyRows = rows.filter(isReadyForPublication);
+  const readyRows = useMemo(() => isImport ? [] : rows.filter(isReadyForPublication), [isImport, rows]);
   const readyCount = readyRows.length;
   const dirtyCount = !isImport && initial.current && rows !== initial.current ? changedWorkingProfiles(rows, initial.current).length : 0;
   const issuesFor = row => importIssues?.byRow.get(id(row)) || [];
   const errorCount = importIssues?.rowCount || 0;
   const draftPending = isImport && initial.current && rows !== initial.current && JSON.stringify(rows) !== JSON.stringify(initial.current);
-  const sourceFiles = [...new Set(rows.map(row => row.sourceFilename).filter(Boolean))];
-  const selectable = visible.filter(row => !isImport || !row.provenance?.classification || row.provenance.classification.included);
+  const sourceFiles = isImport ? [...new Set(rows.map(row => row.sourceFilename).filter(Boolean))] : [];
+  const selectable = isImport ? visible.filter(row => !row.provenance?.classification || row.provenance.classification.included) : visible;
   const isSelected = row => isImport ? row.included : selected.has(row.id);
   const allSelected = !!selectable.length && selectable.every(isSelected);
   const pageRows = visible.slice(page * 50, (page + 1) * 50);

@@ -11,8 +11,9 @@ function profileLoci(profile = {}) {
 // Панели задают порядок, реальные ключи дополняют его без потерь.
 function getAnalysisLoci(profiles = []) {
   const ordered = new Set();
-  const actual = new Set(profiles.flatMap(profile => Object.keys(profileLoci(profile))));
+  const actual = new Set();
   for (const profile of profiles) {
+    for (const locus of Object.keys(profileLoci(profile))) actual.add(locus);
     const panelOrder = profile.panel?.lociOrder || profile.panel?.loci_order || profile.metadata?.panelLociOrder;
     if (Array.isArray(panelOrder)) panelOrder.forEach(locus => ordered.add(locus));
   }
