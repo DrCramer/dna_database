@@ -2,33 +2,41 @@ const { createHmac } = require('node:crypto');
 const { alleleTokens } = require('../../utils/alleleTokens');
 const { profileLoci } = require('../../utils/analysisLoci');
 const { unseal } = require('./workspaceCrypto');
+const { checkArchive, readStage, isChunked } = require('./workspaceSearchArchive');
 
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
 const LOOKUP_BATCH_SIZE = 4000;
 const historyKey = () => require('../../config/security').securityConfig.encryptionKey;
 
-function collectDuplicatePairs(result, { includeMatches = true, key = historyKey() } = {}) {
-  const keys = new Map();
-  let complete = true;
+function stagePairs(stage, groups, options) {
+  return collectDuplicatePairs({ [stage]: { results: groups } }, { ...options, stages: [stage] });
+}
+
+function collectDuplicatePairs(result, {
+  includeMatches = true, key = historyKey(), into = { keys: new Map(), complete: true },
+  stages = ['internal', 'master'], fingerprintCache
+} = {}) {
+  const { keys } = into;
+  let complete = into.complete;
   const digest = (kind, value) => createHmac('sha256', key)
     .update('workspace-duplicates:v1:' + kind + ':')
     .update(JSON.stringify(value)).digest('hex');
 
-  for (const stage of ['internal', 'master']) {
+  for (const stage of stages) {
     const groups = result[stage]?.results;
     if (!Array.isArray(groups)) { complete = false; continue; }
     // All appearances of a profile within one side of a stage use the same snapshot.
-    const fingerprints = new Map();
+    const fingerprints = fingerprintCache || new Map();
     const fingerprint = (profile, side) => {
       if (typeof profile?.id !== 'string' || !profile.id) return null;
-      const cacheKey = JSON.stringify([side, profile.id, profile.year ?? null]);
+      const cacheKey = JSON.stringify([stage, side, profile.id, profile.year ?? null]);
       if (fingerprints.has(cacheKey)) return fingerprints.get(cacheKey);
       const genotype = Object.entries(profileLoci(profile))
         .map(([locus, alleles]) => [locus, alleleTokens(alleles).sort()])
         .filter(([, alleles]) => alleles.length)
         .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
       const value = genotype.length ? digest('profile', [profile.id, profile.year ?? null, genotype]) : null;
-      fingerprints.set(cacheKey, value);
+      if (fingerprints.size < 40000) fingerprints.set(cacheKey, value);
       return value;
     };
     for (const group of groups) {
@@ -52,18 +60,39 @@ function collectDuplicatePairs(result, { includeMatches = true, key = historyKey
       if (includeMatches && matches !== group.matches && Array.isArray(group.matches)) group.matches.forEach(track);
     }
   }
-  return { keys, complete };
+  into.complete = complete;
+  return into;
 }
 
 const earlierRuns = `workspace_id=$1 AND owner_id=$2 AND organization_id=$3 AND algorithm_version=$4
   AND state='complete' AND encrypted_result IS NOT NULL
   AND (completed_at,id)<($5::timestamptz,$6::uuid)`;
 
-async function annotateDuplicateHistory(client, pairs, { scope, completedAt, runId }) {
+// A first search with a complete pair index has no prior matches. Avoid
+// hashing every profile a second time and querying history for every page.
+async function archiveHistoryAnnotator(client, history, complete) {
+  const { scope, completedAt, runId } = history;
+  const { rows: [coverage] } = await client.query(`SELECT count(*) = 0 AS first_run,
+    min(completed_at) FILTER (WHERE duplicate_history_complete IS DISTINCT FROM true) AS gap_at
+    FROM public.workspace_search_runs WHERE ${earlierRuns}`, [...scope, completedAt, runId]);
+  if (complete && coverage.first_run) {
+    const label = { status: 'new', firstFoundAt: new Date(completedAt).toISOString() };
+    return (stage, groups) => {
+      for (const group of groups) for (const match of group.matches) match.duplicateHistory = label;
+    };
+  }
+  const fingerprintCache = new Map();
+  return (stage, groups) => annotateDuplicateHistory(client,
+    stagePairs(stage, groups, { fingerprintCache }), history, coverage);
+}
+
+async function annotateDuplicateHistory(client, pairs, { scope, completedAt, runId }, coverage) {
   if (!pairs.keys.size) return;
   const params = [...scope, completedAt, runId];
-  const { rows: [coverage] } = await client.query(`SELECT min(completed_at) AS gap_at
-    FROM public.workspace_search_runs WHERE ${earlierRuns} AND duplicate_history_complete IS DISTINCT FROM true`, params);
+  if (!coverage) {
+    ({ rows: [coverage] } = await client.query(`SELECT min(completed_at) AS gap_at
+      FROM public.workspace_search_runs WHERE ${earlierRuns} AND duplicate_history_complete IS DISTINCT FROM true`, params));
+  }
   const gap = coverage.gap_at?.getTime();
   const keys = [...pairs.keys.keys()];
   for (let i = 0; i < keys.length; i += LOOKUP_BATCH_SIZE) {
@@ -99,8 +128,22 @@ async function indexSavedDuplicateHistory(client, algorithmVersion, { canContinu
     if (!run) return { indexed, incomplete, paused: false };
     let history = { keys: new Map(), complete: false };
     if (run.payload) {
-      try { history = collectDuplicatePairs(unseal(run.payload), { includeMatches: false }); }
-      catch { /* Incomplete older history must never produce a false «new». */ }
+      try {
+        const snapshot = unseal(run.payload);
+        if (isChunked(snapshot)) {
+          await checkArchive(client, run.id, snapshot);
+          const collected = { keys: new Map(), complete: true };
+          for (const stage of ['internal', 'master']) {
+            for await (const rows of readStage(client, snapshot, stage)) {
+              stagePairs(stage, rows, { includeMatches: false, into: collected });
+            }
+          }
+          history = collected;
+        } else history = collectDuplicatePairs(snapshot, { includeMatches: false });
+      } catch (error) {
+        // A DB error must remain retryable. Corrupt archives leave a coverage gap.
+        if (error.code && error.code !== 'SEARCH_INCOMPLETE' && !error.code.startsWith('ERR_')) throw error;
+      }
     }
     const { rowCount } = await client.query(`UPDATE public.workspace_search_runs
       SET duplicate_pair_keys=$1,duplicate_history_complete=$2
@@ -112,4 +155,4 @@ async function indexSavedDuplicateHistory(client, algorithmVersion, { canContinu
   return { indexed, incomplete, paused: true };
 }
 
-module.exports = { collectDuplicatePairs, annotateDuplicateHistory, indexSavedDuplicateHistory };
+module.exports = { collectDuplicatePairs, stagePairs, archiveHistoryAnnotator, annotateDuplicateHistory, indexSavedDuplicateHistory };

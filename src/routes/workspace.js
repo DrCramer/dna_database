@@ -1,3 +1,4 @@
+const { pipeline } = require('node:stream/promises');
 const { formatDateOnlyRu } = require('../utils/dateFormatter');
 const express = require('express');
 const multer = require('multer');
@@ -253,7 +254,7 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
       stage: Joi.string().valid('internal', 'master'),
       historyFilter: Joi.string().valid('all', 'new', 'known').default('all')
     }).default({}), req.body);
-    const result = await service.search(req.user, uuid(req.params.id), { duplicateHistory: true });
+    const result = await service.search(req.user, uuid(req.params.id), { duplicateHistory: true, stages: stage ? [stage] : ['internal', 'master'] });
     if (result.outdated) throw Object.assign(new Error('Критерии поиска обновлены. Выполните повторный полный поиск перед экспортом дубликатов.'), { status: 409, code: 'SEARCH_CRITERIA_CHANGED' });
     if (result.state !== 'complete') throw Object.assign(new Error('Поиск ещё не завершён.'), {
       status: 409
@@ -287,15 +288,22 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
   router.post('/searches/:id/staff-contaminations-xlsx', handle(async (req, res) => {
     const hex = Joi.string().pattern(/^#[0-9a-fA-F]{6}$/);
     const options = check(Joi.object({ colors: Joi.object({ fullMatch: hex, partialMatch: hex, partialMatchAllele: hex, noMatch: hex }) }).default({}), req.body);
-    const result = await service.search(req.user, uuid(req.params.id));
+    const result = await service.search(req.user, uuid(req.params.id), { stages: ['staff', 'staffProfiles'] });
     if (result.state !== 'complete') throw Object.assign(new Error('Поиск ещё не завершён.'), { status: 409 });
     const { StaffContaminationExcelExportService } = require('../services/audit/staffContaminationExcelExportService');
     workbookDownload(res, 'Контаминации_сотрудников.xlsx').send(await new StaffContaminationExcelExportService().createWorkbookBuffer({ result, colors: options.colors }));
   }));
   router.get('/searches/:id', handle(async (req, res) => {
-    res.json(await service.search(req.user, uuid(req.params.id), {
-      duplicateHistory: true, matchesOnly: req.query.view === 'matches', archiveView: req.query.view === 'archive'
-    }));
+    const result = await service.search(req.user, uuid(req.params.id), {
+      duplicateHistory: true, matchesOnly: req.query.view === 'matches', archiveView: req.query.view === 'archive', streamView: true
+    });
+    if (!result[Symbol.asyncIterator]) return res.json(result);
+    res.type('json');
+    try { await pipeline(result, res); }
+    catch (error) {
+      // A broken stream must never be terminated with a successful partial JSON response.
+      if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') throw error;
+    }
   }));
   const targets = Joi.object().pattern(/^[0-9a-f-]{36}$/i, Joi.string().guid()).default({});
   router.post('/approval-preview', handle(async (req,res) => {

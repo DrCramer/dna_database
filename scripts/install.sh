@@ -237,6 +237,17 @@ if [[ "$rollback_batch_missing" == t ]]; then
     docker compose exec -T db psql -U dna_user -d dna_analysis -v ON_ERROR_STOP=1 -q < database/migrations/045_master_rollback_batch_revision.sql
 fi
 
+# 046 stores large search results in encrypted chunks, without rewriting older searches.
+search_chunks_missing="$(db_sql -c "SELECT to_regclass('public.workspace_search_runs') IS NOT NULL AND to_regclass('public.workspace_search_result_chunks') IS NULL")"
+if [[ "$search_chunks_missing" == t ]]; then
+    if [[ "$rollback_batch_missing" != t ]]; then
+        backup_file="runtime/backups/before_install_046_$(date -u +%Y%m%d_%H%M%S).sql"
+        docker compose exec -T db pg_dump -U dna_user -d dna_analysis > "$backup_file"
+        test -s "$backup_file"
+    fi
+    docker compose exec -T db psql -U dna_user -d dna_analysis -v ON_ERROR_STOP=1 -q < database/migrations/046_workspace_search_result_chunks.sql
+fi
+
 user_count="$(db_sql -c 'SELECT COUNT(*) FROM users')"
 if [[ "$user_count" == 0 ]]; then
     docker compose run --rm --no-deps web node scripts/bootstrap-admin.js

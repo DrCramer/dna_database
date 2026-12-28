@@ -1,4 +1,5 @@
 const { Worker } = require('node:worker_threads');
+const { deliverResult } = require('../../workers/searchResultParts');
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -70,21 +71,51 @@ async function withSearchBudget({ signal: parentSignal, onProgress, priority='ma
   }catch(error){throw signal.aborted?signal.reason:error;}
   finally{parentSignal?.removeEventListener('abort',abortParent);try{await globalUnlock?.();}finally{unlock?.();}}
 }
-async function executeWorkerRanges({ workerPath, count, createInput, signal, onProgress, priority='manual' }) {
-  return withSearchBudget({signal,onProgress,priority},async activeSignal=>{
-    const workers=[],abort=()=>workers.forEach(worker=>worker.terminate());
-    activeSignal.addEventListener('abort',abort,{once:true});
+async function executeWorkerRanges({ workerPath, count, createInput, signal, onProgress, onPart, priority = 'manual' }) {
+  return withSearchBudget({ signal, onProgress, priority }, async activeSignal => {
+    const workers = [], pending = [];
+    let stopping = false;
+    const abort = () => {
+      stopping = true;
+      for (const worker of workers) worker.terminate();
+    };
+    activeSignal.addEventListener('abort', abort, { once: true });
     try {
-      const ranges=await Promise.all(Array.from({length:count},(_,index)=>new Promise((resolve,reject)=>{
-        const worker=new Worker(workerPath,{workerData:{...createInput(index,count),reportProgress:!!onProgress},env:{NODE_ENV:process.env.NODE_ENV||'production',LOG_LEVEL:process.env.LOG_LEVEL||'info'},resourceLimits:{maxOldGenerationSizeMb:256}});
+      const ranges = await Promise.all(Array.from({ length: count }, (_, index) => new Promise((resolve, reject) => {
+        const partAck = onPart && new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+        const worker = new Worker(workerPath, {
+          workerData: { ...createInput(index, count), reportProgress: !!onProgress, partAck },
+          env: { NODE_ENV: process.env.NODE_ENV || 'production', LOG_LEVEL: process.env.LOG_LEVEL || 'info' },
+          resourceLimits: { maxOldGenerationSizeMb: 256 }
+        });
         workers.push(worker);
-        worker.on('message',message=>{if(message?.type==='progress')onProgress?.({...message.progress,index,status:'running'});else{onProgress?.({index,completed:1,total:1,status:'running'});resolve(message);}});
-        worker.once('error',reject);
-        worker.once('exit',code=>reject(activeSignal.aborted?activeSignal.reason:new Error(`Search worker exited before a result (${code})`)));
+        worker.on('message', message => {
+          if (stopping) return;
+          if (message?.type === 'progress') {
+            onProgress?.({ ...message.progress, index, status: 'running' });
+          } else if (partAck && message?.type === 'part') {
+            // Each worker awaits its own acknowledgement. Different ranges
+            // may advance independently, in order within an individual range.
+            pending[index] = Promise.resolve().then(() => onPart(message.part, index)).then(() => {
+              Atomics.store(partAck, 0, 1);
+              Atomics.notify(partAck, 0);
+            }, reject);
+          } else {
+            onProgress?.({ index, completed: 1, total: 1, status: 'running' });
+            resolve(message);
+          }
+        });
+        worker.once('error', reject);
+        worker.once('exit', code => reject(activeSignal.aborted ? activeSignal.reason : new Error(`Search worker exited before a result (${code})`)));
       })));
-      if(activeSignal.aborted)throw activeSignal.reason;
+      activeSignal.throwIfAborted();
       return ranges;
-    }finally{activeSignal.removeEventListener('abort',abort);await Promise.allSettled(workers.map(worker=>worker.terminate()));}
+    } finally {
+      stopping = true;
+      activeSignal.removeEventListener('abort', abort);
+      // A caller can now safely remove staged rows after cancellation or error.
+      await Promise.allSettled([...workers.map(worker => worker.terminate()), ...pending]);
+    }
   });
 }
 
@@ -131,28 +162,30 @@ function mergeComparisonRanges(ranges, operation, algorithm) {
       matchCount: matches.length, displayedCount: Math.min(matches.length, 100) }];
 }
 
-async function runProfileSearch(input, { signal, useWorkers = true, minParallelComparisons = 2000, onProgress, priority='manual', maxWorkers } = {}) {
+async function runProfileSearch(input, { signal, useWorkers = true, minParallelComparisons = 2000, onProgress, onPart, priority='manual', maxWorkers } = {}) {
   const { compareTaskProfiles, compareDepartmentProfiles } = require('./taskComparisonService');
   const operation = input.searchMode === 'department_tasks' ? 'department' : 'task';
   const referenceCount = input.referenceProfiles.length, comparisonCount = input.compareProfiles.length;
   if (!useWorkers || !referenceCount || !comparisonCount || referenceCount * comparisonCount < minParallelComparisons) {
     if (signal?.aborted) throw signal.reason;
-    return { ...(operation === 'department' ? compareDepartmentProfiles : compareTaskProfiles)(input, { onProgress }), mode: 'single-threaded-optimized', workerCount: 0 };
+    const single = (operation === 'department' ? compareDepartmentProfiles : compareTaskProfiles)(input, { onProgress });
+    return deliverResult({ ...single, mode: 'single-threaded-optimized', workerCount: 0 }, onPart, signal);
   }
   const plan = partitionPlan(referenceCount, comparisonCount);
   if(maxWorkers)plan.count=Math.max(1,Math.min(plan.count,maxWorkers));
   const compact = { ...input, referenceProfiles: input.referenceProfiles.map(searchProfile), compareProfiles: input.compareProfiles.map(searchProfile) };
   const ranges = await executeWorkerRanges({
     workerPath: path.join(__dirname, '../../workers/profileSearchWorker.js'), count: plan.count, signal, priority, onProgress: createRangeProgress(plan, onProgress),
+    onPart: plan.axis === 'references' ? onPart : undefined,
     createInput: (index, count) => {
       const [start, end] = rangeBounds(index, count, plan.length);
       const key = plan.axis === 'references' ? 'referenceProfiles' : 'compareProfiles';
       return { operation, input: { ...compact, [key]: compact[key].slice(start, end) } };
     }
   });
-  return { results: plan.axis === 'references' ? ranges.flatMap(range => range.results) : mergeComparisonRanges(ranges, operation, input.comparisonAlgorithm),
+  return deliverResult({ results: plan.axis === 'references' ? ranges.flatMap(range => range.results) : mergeComparisonRanges(ranges, operation, input.comparisonAlgorithm),
     comparisons: ranges.reduce((sum, range) => sum + range.comparisons, 0),
-    candidateComparisons: ranges.reduce((sum, range) => sum + range.candidateComparisons, 0), mode: 'multi-threaded', workerCount: plan.count };
+    candidateComparisons: ranges.reduce((sum, range) => sum + range.candidateComparisons, 0), mode: 'multi-threaded', workerCount: plan.count }, onPart, signal);
 }
 
 async function runSearchForRequest(req, res, run) {

@@ -24,7 +24,7 @@ test('Genotype cleanup: isolated PostgreSQL, atomicity, authorization, backup an
     return { id };
   };
   const admin = await user('admin'), analyst = await user('user_analyst'), system = await user('system_administrator');
-  await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,false)');
+  await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,false) ON CONFLICT(id) DO UPDATE SET enabled=false');
   const department = (await pool.query("INSERT INTO departments(organization_id,name) VALUES($1,'SYN department') RETURNING id", [org])).rows[0].id;
   const array = (await pool.query("INSERT INTO master_arrays(name,organization_id,department_id) VALUES('SYN master',$1,$2) RETURNING id", [org, department])).rows[0].id;
   await pool.query("INSERT INTO staff_profiles(staff_id,full_name,str_data,organization_id) VALUES('SYN staff','SYN employee',$1,$2)", [{ TH01: ['8', '8'] }, org]);
@@ -85,6 +85,12 @@ test('Genotype cleanup: isolated PostgreSQL, atomicity, authorization, backup an
     await pool.query('ALTER TABLE staff_profiles ADD COLUMN synthetic_master_id uuid REFERENCES master_array_profiles(id) ON DELETE CASCADE');
     try { await assert.rejects(service.preview(admin, ['master']), { status: 409 }); }
     finally { await pool.query('ALTER TABLE staff_profiles DROP COLUMN synthetic_master_id'); }
+    await pool.query('ALTER TABLE workspace_search_result_chunks ADD COLUMN synthetic_id uuid REFERENCES dna_profiles(id) ON DELETE CASCADE');
+    try { await assert.rejects(service.preview(admin, ['personal']), { status: 409 }); }
+    finally { await pool.query('ALTER TABLE workspace_search_result_chunks DROP COLUMN synthetic_id'); }
+    await pool.query('ALTER TABLE match_results ADD COLUMN synthetic_id uuid REFERENCES workspace_master_rollbacks(approval_id) ON DELETE CASCADE');
+    try { await assert.rejects(service.preview(admin, ALL), { status: 409 }); }
+    finally { await pool.query('ALTER TABLE match_results DROP COLUMN synthetic_id'); }
   });
   await t.test('a failure after deletion rolls back profiles and leaves a downloadable backup', async () => {
     await pool.query("CREATE FUNCTION synthetic_cleanup_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic post-truncate failure'; END $$");
@@ -102,6 +108,7 @@ test('Genotype cleanup: isolated PostgreSQL, atomicity, authorization, backup an
     }
   });
   await t.test('verified full backup, atomic cleanup and retained accounts/settings', async () => {
+    const arraysBefore = (await pool.query('SELECT id FROM master_arrays ORDER BY id')).rows;
     const before = (await pool.query('SELECT analysis_revision,analysis_parameters FROM personal_workspaces WHERE id=$1', [workspace])).rows[0];
     const job = await execute();
     assert.equal(job.state, 'completed', job.message);
@@ -111,7 +118,7 @@ test('Genotype cleanup: isolated PostgreSQL, atomicity, authorization, backup an
     for (const row of job.rows) assert.equal((await pool.query(`SELECT count(*) n FROM public."${row.table}"`)).rows[0].n, '0', row.table);
     assert.equal((await pool.query('SELECT count(*) n FROM users')).rows[0].n, '3');
     assert.equal((await pool.query('SELECT count(*) n FROM tasks')).rows[0].n, '1');
-    assert.equal((await pool.query('SELECT count(*) n FROM master_arrays')).rows[0].n, '1');
+    assert.deepEqual((await pool.query('SELECT id FROM master_arrays ORDER BY id')).rows, arraysBefore);
     assert.equal((await pool.query('SELECT count(*) n FROM probability_calculations')).rows[0].n, '1');
     assert.deepEqual((await pool.query('SELECT settings FROM user_settings WHERE user_id=$1', [analyst.id])).rows[0].settings, { theme: 'dark' });
     assert.equal((await pool.query('SELECT start_time FROM workspace_night_policies WHERE organization_id=$1', [org])).rows[0].start_time, '23:30');

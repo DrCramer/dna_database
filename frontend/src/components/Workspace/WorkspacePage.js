@@ -4,6 +4,8 @@ import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import { preparedImportMatches } from '../../../../src/utils/preparedImportScope';
 import { canTransferStaffName, transferStaffName } from '../../../../src/utils/staffImportMapping';
 import MasterApprovalDialog, { MasterPublicationHistory } from './MasterApprovalDialog';
+import SearchThresholdFields from './SearchThresholdFields';
+import { searchThresholds, thresholdError, thresholdPatch } from '../../../../src/utils/workspaceSearchThresholds';
 import WorkspaceStaffSettings from './WorkspaceStaffSettings';
 import WorkspaceSearchProgress from './WorkspaceSearchProgress';
 import WorkspaceGenotypeEditor from './WorkspaceGenotypeEditor';
@@ -13,6 +15,7 @@ import { loadSearchResult, readSearchStream } from '../../../../src/utils/search
 import { staffSearchOptions } from '../../../../src/utils/staffSearchOptions';
 import { changedDraftRows, changedWorkingProfiles, mergeDraftResponse, reconcileDraftRows } from '../../../../src/utils/workspaceProfileChanges';
 import { storedComparisonColors } from './WorkspaceDuplicateResults';
+import { ProfileSearchStatus, searchCoverage } from './WorkspaceSearchStatus';
 import WorkspaceSearchResultTabs from './WorkspaceSearchResultTabs';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -100,9 +103,11 @@ export default function WorkspacePage({
     [bulkComment, setBulkComment] = useState(''),
     [bulkScope, setBulkScope] = useState('selected'),
     [bulkExpertise, setBulkExpertise] = useState(''),
-    [undo, setUndo] = useState(null),
-    [minMatches, setMinMatches] = useState(15),
-    [algorithm, setAlgorithm] = useState('standard');
+    [undo, setUndo] = useState(null);
+  const [criteria, setCriteria] = useState(searchThresholds);
+  const savedCriteria = useRef(criteria);
+  const [settingsError, setSettingsError] = useState('');
+  const criteriaError = thresholdError(criteria);
   const commentListId = useId();
   const expertiseListId = useId();
   const bulkByExpertise = isImport && bulkScope === 'expertise';
@@ -139,6 +144,7 @@ export default function WorkspacePage({
     setSearchProgress(null); setRetrySearch(null); setBusy(false); settingsWrite.current = null;
     return () => { searchController.current?.abort(); searchController.current = null; };
   }, [mode, user.id, user.organization_id]);
+  const coverage = useMemo(() => result && searchCoverage(result.profiles), [result]);
   const resultColors = useMemo(storedComparisonColors, [result?.id]);
   const [viewFilter, setViewFilter] = useState('all');
   const [issueGroup, setIssueGroup] = useState(null);
@@ -241,8 +247,9 @@ export default function WorkspacePage({
       throw new Error('Не удалось прочитать список профилей. Повторите загрузку.');
     }
     setWorkspace({ canApproveMaster: data.canApproveMaster, canSubmitMaster: data.canSubmitMaster, canManageStaff: data.canManageStaff });
-    setMinMatches(data.workspace.analysis_parameters?.minMatches ?? 15);
-    setAlgorithm(data.workspace.analysis_parameters?.comparisonAlgorithm || 'standard');
+    savedCriteria.current = searchThresholds(data.workspace.analysis_parameters);
+    setCriteria(savedCriteria.current);
+    setSettingsError('');
     setStaffOptions(data.workspace.analysis_parameters?.staffOptions ? staffSearchOptions(data.workspace.analysis_parameters.staffOptions) : savedStaffOptions());
     setRows(data.profiles);
     initial.current = data.profiles;
@@ -575,32 +582,42 @@ export default function WorkspacePage({
     }, 800);
     return () => clearTimeout(timer);
   }, [rows, draft?.revision, busy, draftPending]);
-  async function saveSearchSettings(parameters) {
+  function saveSearchSettings(parameters, draftCriteria) {
     const token = localStorage.getItem('token');
-    const pending = Promise.resolve(settingsWrite.current).catch(() => {}).then(() => {
-      if (workspaceScope.current === storageKey && token === localStorage.getItem('token')) {
-        return api('/search-settings', {
-          parameters: { staffOptions, ...parameters },
-          useStaffFallback: parameters.staffOptions === undefined
-        }, 'PATCH');
+    const active = () => workspaceScope.current === storageKey && token === localStorage.getItem('token');
+    const pending = Promise.resolve(settingsWrite.current).catch(() => {}).then(async () => {
+      if (!active()) return;
+      // Diff after the previous write settles, including a quick edit back to the original value.
+      const base = savedCriteria.current;
+      const changes = draftCriteria ? thresholdPatch(base, draftCriteria) : parameters;
+      if (!Object.keys(changes).length) return;
+      await api('/search-settings', {
+        parameters: { staffOptions, ...changes },
+        useStaffFallback: changes.staffOptions === undefined
+      }, 'PATCH');
+      if (!active()) return;
+      if (draftCriteria) {
+        savedCriteria.current = { ...base, ...changes, duplicateSettings: { ...base.duplicateSettings, ...changes.duplicateSettings } };
       }
+      setResult(null);
+      setRetrySearch(null);
+      setRows(current => current.map(row => ['CHECKED', 'INSUFFICIENT_DATA'].includes(row.searchState) ? {
+        ...row,
+        searchState: 'STALE',
+        state: row.state === row.searchState ? 'STALE' : row.state,
+        readyForMasterApproval: false
+      } : row.readyForMasterApproval ? { ...row, readyForMasterApproval: false } : row));
     });
     settingsWrite.current = pending;
-    await pending;
-    setResult(null);
-    setRows(current => current.map(row => ['CHECKED', 'INSUFFICIENT_DATA'].includes(row.searchState) ? {
-      ...row,
-      searchState: 'STALE',
-      state: row.state === row.searchState ? 'STALE' : row.state,
-      readyForMasterApproval: false
-    } : row.readyForMasterApproval ? { ...row, readyForMasterApproval: false } : row));
+    return pending;
   }
-  async function updateSearchSettings(next) {
-    try {
-      await saveSearchSettings(next);
-    } catch (e) {
-      setError(e.message);
-    }
+  function commitCriteria(next) {
+    if (thresholdError(next)) return;
+    setSettingsError('');
+    const write = saveSearchSettings(null, next);
+    write.catch(() => {
+      if (settingsWrite.current === write) setSettingsError('Не удалось сохранить параметры поиска.');
+    });
   }
   async function saveStaffSettings(options) {
     const next = staffSearchOptions(options);
@@ -669,6 +686,9 @@ export default function WorkspacePage({
     const loadResult = id => api('/searches/' + encodeURIComponent(id) + '?view=matches', undefined, 'GET', false, signal);
     if (retry) return loadSearchResult(retry.id, loadResult, signal);
     await settingsWrite.current;
+    if (Object.keys(thresholdPatch(savedCriteria.current, criteria)).length) {
+      await saveSearchSettings(null, criteria);
+    }
     const response = await fetch('/api/workspace/full-search/stream', {
       method: 'POST', signal,
       headers: {
@@ -680,7 +700,7 @@ export default function WorkspacePage({
     return readSearchStream(response, reportProgress, { loadResult, signal });
   }
   async function action(name, selection) {
-    if (searchController.current) return;
+    if (searchController.current || (name === 'search' && (criteriaError || settingsError))) return;
     if (actionsMenu.current) actionsMenu.current.open = false;
     const retry = name === 'loadSearch' ? retrySearch : null;
     const controller = (name === 'search' || retry) && !isImport ? new AbortController() : null;
@@ -813,7 +833,9 @@ export default function WorkspacePage({
   const allSelected = !!selectable.length && selectable.every(isSelected);
   const pageRows = visible.slice(page * 50, (page + 1) * 50);
   const totalPages = Math.max(1, Math.ceil(visible.length / 50));
-  const stateBadge = row => <div><span className="workspace-badge" data-state={row.state || 'NOT_CHECKED'}>{row.expertiseType === 'staff' && row.state === 'PUBLISHED' ? 'В эталонах сотрудников' : states[row.state] || 'Не проверен'}</span>{row.approvalId && <button className="workspace-object-link master-approval-history-link" onClick={() => setApprovalWindow({mode:'history',requestId:row.approvalId})}>Решение и история</button>}{row.decisionComment && <small className="master-approval-decision-note">{row.decisionComment}</small>}</div>;
+  const stateBadge = row => <div>
+    {row.state === 'INSUFFICIENT_DATA' ? <ProfileSearchStatus row={row} /> : <span className="workspace-badge" data-state={row.state || 'NOT_CHECKED'}>{row.expertiseType === 'staff' && row.state === 'PUBLISHED' ? 'В эталонах сотрудников' : states[row.state] || 'Не проверен'}</span>}
+    {row.approvalId && <button className="workspace-object-link master-approval-history-link" onClick={() => setApprovalWindow({mode:'history',requestId:row.approvalId})}>Решение и история</button>}{row.decisionComment && <small className="master-approval-decision-note">{row.decisionComment}</small>}</div>;
   const objectNumber = row => row.expertiseType === 'staff' ? 'Регистрационный номер (необязательно)' : row.expertiseType === 'chs' ? 'Номер объекта ЧС' : `№ экспертизы ${extractExpertiseNumber(row.objectNumber) || '—'}`;
   return <div className={`workspace-page ${isImport ? 'workspace-import-page' : 'workspace-profiles-page'}`} aria-label={isImport ? undefined : 'Мои генотипы'} aria-busy={busy && !deleteProgress || loadingProfiles && !previewOnly}>
     {isImport ? <PageHeader
@@ -941,17 +963,31 @@ export default function WorkspacePage({
           </section>
         {staffNameCandidates.length > 0 && <div className="workspace-staff-mapping"><WorkspaceIcon name="edit" /><div><strong>ФИО записаны в поле «Объект»</strong><p>Можно перенести имена сотрудников в нужную колонку. Регистрационные номера необязательны.</p></div><button className="btn btn-secondary btn-sm" disabled={busy || !canEdit} onClick={moveStaffNames}>Перенести ФИО ({staffNameCandidates.length})</button></div>}
         </details>
-        {!isImport && <details className="workspace-search-settings"><summary><WorkspaceIcon name="settings" />Настройки поиска<WorkspaceIcon name="chevron" /></summary><div><label>Минимум локусов<input className="form-input" type="number" min="1" max="500" disabled={busy || !canEdit} value={minMatches} onChange={e => {
-                  setMinMatches(e.target.value);
-                  if (Number(e.target.value) >= 1 && Number(e.target.value) <= 500) updateSearchSettings({
-                    minMatches: Number(e.target.value)
-                  });
-                }} /></label><label>Алгоритм<select className="form-select" aria-label="Алгоритм сравнения" disabled={busy || !canEdit} value={algorithm} onChange={e => {
-                  setAlgorithm(e.target.value);
-                  updateSearchSettings({
-                    comparisonAlgorithm: e.target.value
-                  });
-                }}><option value="standard">Стандартный</option><option value="duplicate_v5">Дубликаты v5</option><option value="contamination">Контаминация</option></select></label><button className="btn btn-secondary" disabled={busy || !canEdit} onClick={() => setStaffSettingsOpen(true)}>Контаминация сотрудников: настройки</button><p>Сотрудники: {staffOptions.useV5Algorithm ? 'v5.0' : staffOptions.useV4Algorithm ? 'v4.0' : 'v1.5'} · порог {staffOptions.threshold}. Изменение параметров требует нового полного поиска.</p></div></details>}</div>
+        {!isImport && <details className="workspace-search-settings">
+          <summary><WorkspaceIcon name="settings" />Настройки поиска
+            {(criteriaError || settingsError) && <span className="workspace-row-error">Проверьте параметры</span>}
+            <WorkspaceIcon name="chevron" />
+          </summary>
+          <div>
+            <label>Алгоритм<select className="form-select" aria-label="Алгоритм сравнения" disabled={busy || !canEdit}
+              value={criteria.comparisonAlgorithm} onChange={event => {
+                const next = { ...criteria, comparisonAlgorithm: event.target.value };
+                setCriteria(next);
+                commitCriteria(next);
+              }}>
+              <option value="standard">Стандартный</option>
+              <option value="duplicate_v5">Дубликаты v5</option>
+              <option value="contamination">Контаминация</option>
+            </select></label>
+            <SearchThresholdFields parameters={criteria} onChange={setCriteria} onCommit={commitCriteria} disabled={busy || !canEdit} />
+            <button className="btn btn-secondary" disabled={busy || !canEdit} onClick={() => setStaffSettingsOpen(true)}>Контаминация сотрудников: настройки</button>
+            {(criteriaError || settingsError) && <span className="workspace-row-error" role="alert">{criteriaError || settingsError}</span>}
+            {settingsError && !criteriaError && <button className="btn btn-secondary" disabled={busy || !canEdit}
+              onClick={() => commitCriteria(criteria)}>Повторить сохранение</button>}
+            <p>{criteria.comparisonAlgorithm === 'duplicate_v5' && 'В v5 в число сравнимых локусов входят и несовпадения. Обязательны все три условия. '}
+              Для сотрудников отдельно действуют порог {staffOptions.threshold} и минимум совпавших локусов {staffOptions.minLociMatch} ({staffOptions.useV5Algorithm ? 'v5.0' : staffOptions.useV4Algorithm ? 'v4.0' : 'v1.5'}). После изменения настроек выполните новый полный поиск.</p>
+          </div>
+        </details>}</div>
 
         </div>}
         <div className="workspace-table-scroll" ref={objectTable} tabIndex="0" role="region" aria-label="Таблица объектов">
@@ -1002,7 +1038,7 @@ export default function WorkspacePage({
         <div className="workspace-command-actions">{isImport ? <><button className="btn btn-secondary" disabled={busy || !canEdit || !included.length} onClick={() => action('validate')}><WorkspaceIcon name="download" />Подготовить XLSX</button><button className="btn btn-primary" disabled={busy || !canEdit || !included.length} onClick={() => action('commit')}><WorkspaceIcon name="upload" />{busy ? 'Подождите…' : 'Загрузить выбранные'}</button></> : <>
           {!!dirtyCount && <button className="btn btn-secondary" disabled={busy || !canEdit} onClick={() => action('save')}><WorkspaceIcon name="check" />Сохранить изменения</button>}
           <details className="workspace-more-actions" ref={actionsMenu}><summary className="btn btn-secondary">Действия<WorkspaceIcon name="chevron" /></summary><div role="group" aria-label="Действия с выбранными профилями"><button disabled={busy || !canEdit || !included.length} onClick={() => action('export')}><WorkspaceIcon name="download" />Экспортировать выбранные</button>{workspace?.canSubmitMaster && <button disabled={busy || !included.length} onClick={() => action('send')}><WorkspaceIcon name="shield" />Отправить на подтверждение</button>}{workspace?.canManageStaff && <button disabled={busy || !included.length} onClick={() => action('publish')}><WorkspaceIcon name="shield" />Публиковать эталоны сотрудников</button>}<button disabled={busy || !readyCount} onClick={() => setSelected(new Set(readyRows.map(row => row.id)))}><WorkspaceIcon name="check" />Выбрать только готовые</button><button className="workspace-delete-action" disabled={busy || !canEdit || !included.length} onClick={deleteProfiles}><WorkspaceIcon name="delete" />Удалить выбранные</button></div></details>
-          <button className="btn btn-primary" disabled={busy || !canEdit || !included.length} onClick={() => action('search')}><WorkspaceIcon name="search" />{busy ? 'Выполняется операция…' : 'Полный поиск выбранных'}</button>
+          <button className="btn btn-primary" disabled={busy || !canEdit || !included.length || !!criteriaError || !!settingsError} onClick={() => action('search')}><WorkspaceIcon name="search" />{busy ? 'Выполняется операция…' : 'Полный поиск выбранных'}</button>
         </>}</div>
       </div>}
     </>}
@@ -1010,9 +1046,15 @@ export default function WorkspacePage({
     {profilesReady && !rows.length && <section className="workspace-empty"><span className="workspace-empty-icon"><WorkspaceIcon name="grid" /></span><h2>Нет профилей для работы</h2><p>Загрузите файлы или проверьте статус опубликованных объектов в разделе «Мои заявки».</p><a className="btn btn-primary" href="/upload"><WorkspaceIcon name="upload" />Загрузить файлы</a></section>}
     </div>
 
-    {result && <section className="workspace-search-results" hidden={!showingResults} tabIndex="0" aria-label="Результаты поиска"><div className="workspace-data-heading"><div><h2>Результаты полного поиска</h2><p>Проверено: {result.profiles.filter(profile => profile.state === 'CHECKED').length}; без генотипа: {result.profiles.filter(profile => profile.state === 'NO_GENOTYPE').length}; ниже порога поиска: {result.profiles.filter(profile => profile.state === 'INSUFFICIENT_DATA').length}.</p></div></div>
+    {result && <section className="workspace-search-results" hidden={!showingResults} tabIndex="0" aria-label="Результаты поиска">
+      <div className="workspace-data-heading"><div>
+        <h2>Результаты полного поиска</h2>
+        <p>Выбрано объектов: {result.profiles.length} · Без генотипа: {coverage.empty}</p>
+        {!coverage.unknown ? <p>Проверено на дубликаты: {coverage.duplicates} · На контаминацию сотрудников: {coverage.staff}</p>
+          : <p>Для части объектов в архиве нет отдельных статусов проверок.</p>}
+      </div></div>
       {result.outdated && <div className="workspace-message workspace-message-error" role="alert">Критерии поиска обновлены. Это архивный результат; выполните повторный полный поиск. Прежние результаты не используются для публикации и выгрузки.</div>}
-      <WorkspaceSearchResultTabs key={result.id} result={result} colors={resultColors}
+      <WorkspaceSearchResultTabs key={result.id} result={result} coverage={coverage} colors={resultColors}
         exportingDuplicates={exportingDuplicates} onDuplicateExport={async (stage, historyFilter) => {
           setExportingDuplicates(true);
           setError('');

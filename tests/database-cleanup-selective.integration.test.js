@@ -28,7 +28,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
   const array = (await pool.query("INSERT INTO master_arrays(organization_id,department_id,name) VALUES($1,$2,'SYN') RETURNING id", [org, department])).rows[0].id;
   const workspace = (await pool.query("INSERT INTO personal_workspaces(organization_id,owner_id,analysis_parameters) VALUES($1,$2,'{\"staffOptions\":{\"algorithmVersion\":\"v4\"}}') RETURNING id", [org, analyst.id])).rows[0].id;
   await pool.query('INSERT INTO workspace_reference_versions(organization_id) VALUES($1) ON CONFLICT DO NOTHING', [org]);
-  await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,false)');
+  await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,false) ON CONFLICT(id) DO UPDATE SET enabled=false');
   await pool.query("INSERT INTO user_settings(user_id,settings) VALUES($1,'{\"theme\":\"dark\"}')", [analyst.id]);
   await pool.query('INSERT INTO workspace_night_policies(organization_id) VALUES($1)', [org]);
   await pool.query("INSERT INTO probability_calculations(user_id,department_id,organization_id,mode,formula_version,reference_version,snapshot_encrypted) VALUES($1,$2,$3,'IDENT','SYN','SYN','SYN encrypted probability')", [analyst.id, department, org]);
@@ -49,6 +49,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
       const id = (await pool.query(`INSERT INTO workspace_search_runs(workspace_id,owner_id,organization_id,algorithm_version,state,parameters,workspace_revision,master_revision,staff_revision,completed_at,encrypted_result)
         VALUES($1,$2,$3,'SYN','complete','{}',$4,$5,$6,now(),'SYN encrypted search') RETURNING id`, [workspace, analyst.id, org, w.analysis_revision, refs.master_revision, refs.staff_revision])).rows[0].id;
       await pool.query("INSERT INTO workspace_search_profiles(search_run_id,profile_id,analysis_revision,analysis_hash,state,stages) VALUES($1,$2,$3,'SYN','CHECKED','{\"internal\":true,\"master\":true,\"staff\":true}')", [id, profile.id, profile.analysis_revision]);
+      await pool.query("INSERT INTO workspace_search_result_chunks(search_run_id,stage,chunk_index,encrypted_result) VALUES($1,'internal',0,'SYN result chunk')", [id]);
       return id;
     }
     const masterRun = await run(masterSource), target = randomUUID(), publication = randomUUID();
@@ -64,6 +65,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
         VALUES($1,$2,$3,$4,2026,$5,$5,$6,$7,'ug')`, [target, array, org, masterSource.id, masterSource.internal_number, masterSource.str_data, admin.id]);
       await c.query('COMMIT');
     } catch (error) { await c.query('ROLLBACK'); throw error; } finally { c.release(); }
+    await pool.query("INSERT INTO workspace_master_publication_versions(publication_id,applied_hash) VALUES ($1,'SYN')", [publication]);
     const staffRun = await run(staffSource), staffPublication = randomUUID(), staffTarget = randomUUID();
     await pool.query("INSERT INTO workspace_publications(id,workspace_profile_id,analysis_revision,organization_id,search_run_id,destination,published_id,created_by) VALUES($1,$2,$3,$4,$5,'staff',$6,$7)", [staffPublication, staffSource.id, staffSource.analysis_revision, org, staffRun, staffTarget, analyst.id]);
     const sc = await pool.connect();
@@ -82,11 +84,20 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
     await pool.query('UPDATE workspace_configuration SET enabled=true WHERE id=true');
     return {source,run,masterSource,staffSource,pendingSource,masterRun,staffRun,pendingRun};
   }
+  await t.test('discarding an unfinished search or removing a manifest only clears the affected chunks', async () => {
+    const { masterRun, staffRun, pendingRun } = await seed();
+    await pool.query("UPDATE workspace_search_runs SET state='failed' WHERE id=$1", [pendingRun]);
+    await pool.query("UPDATE workspace_search_runs SET encrypted_result=NULL WHERE id=$1", [masterRun]);
+    assert.deepEqual((await pool.query('SELECT search_run_id FROM workspace_search_result_chunks')).rows, [{search_run_id:staffRun}]);
+    await pool.query("UPDATE workspace_search_runs SET state='cancelled' WHERE id=$1", [staffRun]);
+    assert.equal(await count('workspace_search_result_chunks'), 0);
+  });
   const keys = Object.keys(plan.CATEGORIES);
   for (let mask = 1; mask < 16; mask++) await t.test(keys.filter((_, i) => mask & (1 << i)).join('+'), async () => {
     await seed();
     const selected = keys.filter((_, i) => mask & (1 << i)), has = key => selected.includes(key);
     const masterBefore = await snapshot('master_array_profiles'), staffBefore = await snapshot('staff_profiles');
+    const arraysBefore = await snapshot('master_arrays');
     const preview = await service.preview(admin, selected);
     const countsBefore = new Map(await Promise.all([...new Set(preview.rows.map(row => row.table))].map(async table => [table, await count(table)])));
     await assert.rejects(service.start(admin, { token: preview.token, categories: has('results') ? ['personal'] : ['results'], confirmation: CONFIRMATION, acknowledged: true }), { status: 409 });
@@ -102,12 +113,15 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
       assert.equal(source === null, has('personal'));
     }
     assert.equal(await count('workspace_publications'), (has('personal') || has('master') ? 0 : 1) + (has('personal') || has('staff') ? 0 : 1));
+    assert.equal(await count('workspace_master_publication_versions'), has('personal') || has('master') ? 0 : 1);
     assert.equal(await count('workspace_master_approvals'), has('personal') ? 0 : 1);
     assert.equal(await count('workspace_master_approval_pending'), 0);
     assert.equal(await count('workspace_search_jobs'), 0);
+    assert.equal(preview.rows.find(row => row.table === 'workspace_search_result_chunks').count, 3);
+    assert.equal(await count('workspace_search_result_chunks'), 0);
     assert.equal((await pool.query("SELECT count(*) n FROM workspace_search_runs WHERE encrypted_result IS NOT NULL OR state<>'cancelled'")).rows[0].n, '0');
     assert.equal(await count('workspace_import_drafts'), has('personal') ? 0 : 1);
-    assert.equal(await count('probability_calculations'), 1); assert.equal(await count('users'), 2); assert.equal(await count('master_arrays'), 1);
+    assert.equal(await count('probability_calculations'), 1); assert.equal(await count('users'), 2); assert.deepEqual(await snapshot('master_arrays'), arraysBefore);
     assert.equal((await pool.query('SELECT enabled FROM workspace_configuration WHERE id=true')).rows[0].enabled, true);
     assert.deepEqual((await pool.query('SELECT settings FROM user_settings')).rows[0].settings, { theme: 'dark' });
     assert.equal(gate.closed, false);
@@ -142,6 +156,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
       SELECT w.id,w.owner_id,w.organization_id,'SYN','complete','{}',w.analysis_revision,v.master_revision,v.staff_revision,now(),'SYN other encrypted search'
       FROM personal_workspaces w JOIN workspace_reference_versions v ON v.organization_id=w.organization_id WHERE w.id=$1 RETURNING id`, [otherWorkspace])).rows[0].id;
     await pool.query("INSERT INTO workspace_search_profiles(search_run_id,profile_id,analysis_revision,analysis_hash,state,stages) VALUES($1,$2,1,'SYN-other','CHECKED','{\"internal\":true,\"master\":true,\"staff\":true}')", [otherRun, first]);
+    await pool.query("INSERT INTO workspace_search_result_chunks(search_run_id,stage,chunk_index,encrypted_result) VALUES($1,'master',0,'SYN other chunk')", [otherRun]);
     const otherApproval = (await pool.query("INSERT INTO workspace_master_approvals(organization_id,workspace_id,author_id,search_run_id,submission_key,submission_hash) VALUES($1,$2,$3,$4,$5,'SYN other') RETURNING id", [org,otherWorkspace,other.id,otherRun,randomUUID()])).rows[0].id;
     await pool.query("INSERT INTO workspace_master_approval_items(approval_id,search_run_id,profile_id,analysis_revision,analysis_hash,target_id,replace_existing) VALUES($1,$2,$3,1,'SYN-other',$4,false)", [otherApproval,otherRun,first,randomUUID()]);
     await pool.query('INSERT INTO workspace_master_approval_pending(profile_id,approval_id) VALUES($1,$2)', [first,otherApproval]);
@@ -170,6 +185,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
     await pool.query('UPDATE workspace_search_runs SET workspace_revision=(SELECT analysis_revision FROM personal_workspaces WHERE id=$2) WHERE id=$1', [otherRun,otherWorkspace]);
     const retainedTables = {
       dna_profiles:'user_id=$1', personal_workspaces:'owner_id=$1', workspace_import_drafts:'owner_id=$1',
+      workspace_search_result_chunks:'search_run_id IN (SELECT id FROM workspace_search_runs WHERE owner_id=$1)',
       workspace_search_runs:'owner_id=$1', workspace_search_profiles:`search_run_id IN (SELECT id FROM workspace_search_runs WHERE owner_id=$1)`,
       workspace_master_approvals:'author_id=$1', workspace_master_approval_items:'approval_id IN (SELECT id FROM workspace_master_approvals WHERE author_id=$1)',
       workspace_master_approval_pending:'approval_id IN (SELECT id FROM workspace_master_approvals WHERE author_id=$1)',
@@ -225,6 +241,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
     for(const nextScope of [{mode:'user',userId:analyst.id,year:2025},{mode:'user',userId:analyst.id}])await assert.rejects(service.start(admin,{token:preview.token,categories:['personal'],personalScope:nextScope,confirmation:CONFIRMATION,acknowledged:true}),{status:409});
     await fixture.source('SYN another 2025','ug',null,2025);
     const retained=async()=>({profiles:(await pool.query(`SELECT to_jsonb(p) data FROM dna_profiles p WHERE NOT (user_id=$1 AND year=2026 AND COALESCE(profile_type,'user')='user') OR year IS NULL ORDER BY id`,[analyst.id])).rows,
+      chunks:(await pool.query('SELECT * FROM workspace_search_result_chunks WHERE search_run_id=ANY($1::uuid[]) ORDER BY search_run_id',[[oldRun,oldStaffRun]])).rows,
       runs:(await pool.query('SELECT to_jsonb(r) data FROM workspace_search_runs r WHERE id=$1',[oldRun])).rows,approvals:(await pool.query('SELECT to_jsonb(a) data FROM workspace_master_approvals a WHERE id=$1',[oldApproval])).rows,
       jobs:(await pool.query('SELECT to_jsonb(j) data FROM workspace_search_jobs j WHERE id=$1',[oldJob])).rows,drafts:(await pool.query('SELECT * FROM workspace_import_drafts')).rows,taskResults:(await pool.query('SELECT * FROM task_results WHERE id=$1',[taskResult])).rows,comments:(await pool.query("SELECT * FROM duplicate_group_comments WHERE group_identifier='SYN no year'")).rows});
     const before=await retained(), refs=(await pool.query('SELECT * FROM workspace_reference_versions')).rows, master=await snapshot('master_array_profiles'), staff=await snapshot('staff_profiles');
@@ -233,6 +250,7 @@ test('Selective cleanup: all 15 category combinations, published copies, approva
     assert.equal((await pool.query('SELECT source_workspace_profile_id FROM staff_profiles WHERE id=$1',[oldPublishedId])).rows[0].source_workspace_profile_id,oldStaff.id);
     assert.equal((await pool.query('SELECT count(*) n FROM workspace_master_approvals WHERE id=$1',[mixedApproval])).rows[0].n,'0');
     assert.equal((await pool.query('SELECT count(*) n FROM workspace_search_runs WHERE id=$1',[mixedRun])).rows[0].n,'0');
+    assert.equal(await count('workspace_search_result_chunks'), 2);
     assert.deepEqual((await pool.query('SELECT id FROM match_results ORDER BY id')).rows.map(row=>row.id),[keptMatch,keptForeign].sort());
     assert.equal((await pool.query("SELECT count(*) n FROM dna_profiles WHERE user_id=$1 AND year=2026 AND COALESCE(profile_type,'user')='user'",[analyst.id])).rows[0].n,'0');
     assert.deepEqual((await service.years(admin,analyst.id)).years.map(row=>row.year),[2027,2025]);

@@ -23,6 +23,7 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
   await pool.query(require('fs').readFileSync(require('path').join(__dirname, '../database/migrations/043_master_approval_partial_genotypes.sql'), 'utf8'));
   await pool.query(require('fs').readFileSync(require('path').join(__dirname, '../database/migrations/044_master_approval_rollback.sql'), 'utf8'));
   await pool.query(require('fs').readFileSync(require('path').join(__dirname, '../database/migrations/045_master_rollback_batch_revision.sql'), 'utf8'));
+  await pool.query(require('fs').readFileSync(require('path').join(__dirname, '../database/migrations/046_workspace_search_result_chunks.sql'), 'utf8'));
   const service = new WorkspaceMasterRollbackService(pool);
   await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,false) ON CONFLICT(id) DO UPDATE SET enabled=false');
   t.after(() => pool.end());
@@ -128,6 +129,56 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
     await pool.query('UPDATE workspace_search_runs SET encrypted_result=$2 WHERE id=$1', [search.id, snapshot]);
     checkTypes(await service.search(actor, search.id), initialTypes);
   });
+  await t.test('Семь локусов: пороги дубликатов и контаминации сотрудников независимы, допуск к публикации остаётся общим', async () => {
+    const { rows: [{ id: team }] } = await pool.query('INSERT INTO organizations(name) VALUES($1) RETURNING id', ['SYN-thresholds-' + randomUUID()]);
+    const actor = await user('admin', team);
+    const seven = Object.fromEntries(Object.entries(data).slice(0, 7));
+    const { rows: [{ id: staffId }] } = await pool.query(
+      "INSERT INTO staff_profiles(staff_id,full_name,str_data,created_by,organization_id) VALUES($1,'Тестов Тест',$2,$3,$4) RETURNING id",
+      ['SYN-' + randomUUID(), JSON.stringify(data), actor.id, team]
+    );
+    const { ids: pair } = await load(actor, [profile('SYN-SEVEN', 'ug', seven), profile('71992-G', 'staff', seven)]);
+    const [reference, candidate] = pair;
+    for (const [minMatches, minLociMatch] of [[7, 8], [8, 7], [8, 8], [7, 7]]) {
+      const partial = minMatches > 7 || minLociMatch > 7;
+      const state = partial ? 'INSUFFICIENT_DATA' : 'CHECKED';
+      const checkStages = row => {
+        assert.equal(row.state, state);
+        if (partial) {
+          assert.equal(row.duplicateState, minMatches === 7 ? 'CHECKED' : 'INSUFFICIENT_DATA');
+          assert.equal(row.staffState, minLociMatch === 7 ? 'CHECKED' : 'INSUFFICIENT_DATA');
+        }
+      };
+      const manual = await service.fullSearch(actor, pair, {
+        comparisonAlgorithm: 'standard', minMatches, staffOptions: { minLociMatch, threshold: 0.5 }
+      }, undefined, undefined, { returnIdOnly: true });
+      const stream = await service.search(actor, manual.id, { matchesOnly: true, streamView: true });
+      let body = '';
+      for await (const chunk of stream) body += chunk;
+      const night = await service.fullSearch(actor, pair, {}, undefined, undefined, { readSavedParameters: true });
+      for (const result of [JSON.parse(body), night, await service.search(actor, night.id, { matchesOnly: true })]) {
+        assert.equal(result.profiles.length, 2);
+        result.profiles.forEach(checkStages);
+        const duplicates = result.internal.results.find(group => group.reference.id === reference)?.matches || [];
+        const staff = result.staff.find(group => group.profileId === reference)?.matches || [];
+        assert.deepEqual(duplicates.map(match => match.id), minMatches === 7 ? [candidate] : []);
+        assert.deepEqual(staff.map(match => match.staffId), minLociMatch === 7 ? [staffId] : []);
+      }
+      const table = await service.list(actor, { table: true });
+      assert.equal(table.profiles.length, 2);
+      table.profiles.forEach(checkStages);
+      assert.equal(table.profiles.find(row => row.id === reference).readyForMasterApproval, true);
+      const [preview] = (await service.approvalPreview(actor, [reference])).profiles;
+      assert.equal(preview.belowSearchThreshold, partial);
+      if (partial) {
+        assert.equal(preview.comparedLoci, 7);
+        assert.equal(preview.staffLoci, 7);
+        assert.equal(preview.duplicateMinimum, minMatches);
+        assert.equal(preview.staffMinimum, minLociMatch);
+        await assert.rejects(service.publish(actor, [candidate], night.id), error => error.code === 'FULL_SEARCH_REQUIRED');
+      }
+    }
+  });
   await t.test('Полный поиск возвращает ограниченные сведения о совпадениях в личных массивах коллег', async () => {
     const { rows: [{ id: team }] } = await pool.query('INSERT INTO organizations(name) VALUES($1) RETURNING id', ['SYN-colleagues-' + randomUUID()]);
     const actor = await user('user_analyst', team);
@@ -159,13 +210,17 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
     });
     assert.deepEqual(new Set(matchedLoci), new Set(Object.keys(data)));
     assert.deepEqual((await service.search(actor, result.id)).colleagues, result.colleagues);
+    const archived = await service.fullSearch(actor, [referenceId], {}, undefined, undefined, { returnIdOnly: true });
+    assert.deepEqual((await service.search(actor, archived.id)).colleagues, result.colleagues);
+    await assert.rejects(service.search(colleague, archived.id), error => error.status === 404);
     await assert.rejects(service.search(colleague, result.id), error => error.status === 404);
     await assert.rejects(service.search(foreign, result.id), error => error.status === 404);
   });
   await t.test('История дубликатов учитывает старый поиск, первую дату, владельца и очистку истории', async () => {
     const actor = await user('user_analyst');
     const pair = await load(actor, [profile('SYN-HISTORY-1'), profile('SYN-HISTORY-2')]);
-    const first = await service.fullSearch(actor, [pair.ids[0]]);
+    const run = await service.fullSearch(actor, [pair.ids[0]], {}, undefined, undefined, { returnIdOnly: true });
+    const first = await service.search(actor, run.id, { duplicateHistory: true });
     const firstMatch = first.internal.results[0].exportMatches[0];
     assert.equal(firstMatch.duplicateHistory.status, 'new');
     const firstAt = firstMatch.duplicateHistory.firstFoundAt;
@@ -512,6 +567,11 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
     assert.equal(detail.requiresSearch, false);
     assert.equal(detail.profiles.filter(row => row.withoutGenotype).length, 2);
     assert.equal(detail.profiles.find(row => row.id === partialId).belowSearchThreshold, true);
+    for (const key of ['duplicateState', 'staffState', 'duplicateMinimum', 'staffMinimum']) {
+      const value = preview.profiles.find(row => row.id === partialId)[key];
+      assert.notEqual(value, undefined);
+      assert.equal(detail.profiles.find(row => row.id === partialId)[key], value);
+    }
     assert.equal((await service.decideApproval(reviewer, request.id, 'approve', detail.reviewToken)).count, 4);
 
     const { rows } = await pool.query('SELECT * FROM master_array_profiles WHERE source_workspace_profile_id=ANY($1::uuid[])', [source.ids]);
@@ -671,7 +731,7 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
   await t.test('Два подтверждения: выбранные 2/3, неизменная дата поиска, область заявки и история', async()=>{
     const owner=await user('user_analyst');
     const source=await load(owner,[profile('SYN-APP-1'),profile('SYN-APP-2'),profile('SYN-APP-3')]);
-    const checked=await service.fullSearch(owner,source.ids,{});
+    const checked=await service.fullSearch(owner,source.ids,{},undefined,undefined,{returnIdOnly:true});
     await pool.query("UPDATE workspace_search_runs SET completed_at='2026-11-10T14:40:00Z' WHERE id=$1",[checked.id]);
     const chosen=source.ids.slice(0,2), preview=await service.approvalPreview(owner,chosen);
     assert.equal(preview.searchRunId,checked.id);
@@ -686,6 +746,8 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
     assert.equal(new Date(detail.submittedAt).toISOString(),'2026-11-11T06:15:00.000Z');
     assert.equal(new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'}).format(detail.analysisCompletedAt),'17:40');
     assert(!JSON.stringify(detail).includes(source.ids[2]));
+    assert.deepEqual(new Set(detail.matches.internal.map(group => group.reference.id)), new Set(chosen));
+    assert(!JSON.stringify(detail.matches.internal).includes('str_data'));
     await assert.rejects(service.search(reviewer,checked.id),e=>e.status===404);
     await assert.rejects(service.publish(owner,chosen,checked.id),e=>e.status===403||e.code==='MASTER_APPROVAL_REQUIRED');
     const approved=await service.decideApproval(reviewer,request.id,'approve',detail.reviewToken);

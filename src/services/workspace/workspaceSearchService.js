@@ -13,10 +13,7 @@ const {
   hash,
   hasGenotype
 } = require('../../utils/objectImportV2');
-const {
-  informativeAlleles
-} = require('../../utils/alleleTokens');
-const { prepareLocusData } = require('../../utils/exactLocusComparison');
+const { searchEligibility, compactSearchState } = require('./workspaceSearchEligibility');
 const {
   runProfileSearch, searchProfile
 } = require('../profiles/searchWorkerExecutor');
@@ -29,7 +26,8 @@ const {
   seal,
   unseal
 } = require('./workspaceCrypto');
-const { collectDuplicatePairs, annotateDuplicateHistory } = require('./workspaceDuplicateHistory');
+const { createArchiveWriter, checkArchive, isChunked, materializeArchive, streamMatches } = require('./workspaceSearchArchive');
+const { collectDuplicatePairs, annotateDuplicateHistory, stagePairs, archiveHistoryAnnotator } = require('./workspaceDuplicateHistory');
 const { WORKSPACE_WRITE_ROLES } = require('../../utils/objectTypes');
 const { assertSearchMemory, searchResultBudget, accountSearchResult } = require('../infrastructure/memoryBudget');
 const ALGORITHM_VERSION = 'existing-task-comparison+staff-v5/workspace-3-certain-duplicates';
@@ -60,7 +58,7 @@ function matchesView(result) {
     id: result.id, state: result.state, completedAt: result.completedAt,
     outdated: result.outdated,
     parameters: result.parameters, referenceCounts: result.referenceCounts,
-    profiles: result.profiles.map(({ state }) => ({ state })),
+    profiles: result.profiles.map(compactSearchState),
     internal: stage(result.internal), master: stage(result.master),
     colleagues: result.colleagues,
     staff: result.staff.filter(group => group.matches.length),
@@ -83,8 +81,7 @@ function decodeSearchMaster(row) {
   return { ...searchProfile(profile), expertise_type: profile.expertise_type, full_name: profile.full_name };
 }
 
-function summarizeColleagueMatches(groups, sources, candidates) {
-  const candidatesById = new Map(candidates.map(profile => [profile.id, profile]));
+function summarizeColleagueMatches(groups, sources, candidatesById) {
   return groups.map(group => {
     const source = sources.get(group.reference.id);
     return {
@@ -105,6 +102,14 @@ function summarizeColleagueMatches(groups, sources, candidates) {
     };
   });
 }
+// Hash bounded pieces instead of building one giant string of every
+// candidate and its alleles just to fingerprint a night checkpoint.
+function snapshotHash(rows, project) {
+  const parts = [];
+  for (let i = 0; i < rows.length; i += 256) parts.push(hash(rows.slice(i, i + 256).map(project)));
+  return hash(parts);
+}
+
 function effectiveSearchParameters(stored = {}, changes = {}, initialStaffOptions) {
   const parameters = {
     minMatches: 15,
@@ -113,6 +118,10 @@ function effectiveSearchParameters(stored = {}, changes = {}, initialStaffOption
     ...stored,
     ...changes
   };
+  // Both the user and the administrator can edit one v5 threshold at a time.
+  if (changes.duplicateSettings) {
+    parameters.duplicateSettings = { ...stored?.duplicateSettings, ...changes.duplicateSettings };
+  }
   parameters.staffOptions = staffSearchOptions(changes.staffOptions ?? stored?.staffOptions ?? initialStaffOptions);
   return parameters;
 }
@@ -145,9 +154,6 @@ class WorkspaceSearchService extends WorkspaceService {
         return effectiveSearchParameters(workspace?.analysis_parameters);
       }
       const workspace = await this.workspace(target, client, true);
-      if (changes.duplicateSettings) {
-        changes = { ...changes, duplicateSettings: { ...workspace.analysis_parameters.duplicateSettings, ...changes.duplicateSettings } };
-      }
       return this.saveSearchParameters(client, workspace, effectiveSearchParameters(workspace.analysis_parameters, changes));
     });
   }
@@ -237,7 +243,10 @@ class WorkspaceSearchService extends WorkspaceService {
     try {
       if(execution.readSavedParameters)await this.pool.query("UPDATE workspace_search_runs SET origin='night' WHERE id=$1",[id]);
       const hashes = new Map(profiles.map(profile => [profile.id, analysisHash(objectFromDB(profile))]));
-      await execution.prepare?.({run,parameters,algorithmVersion:ALGORITHM_VERSION,profiles:profiles.map(p=>[p.id,p.analysis_revision,hashes.get(p.id)]),snapshot:hash({working:working.map(searchProfile),master:master.map(searchProfile),staff:staff.map(p=>({...searchProfile(p),full_name:p.full_name,staff_id:p.staff_id,registration_number:p.registration_number})),staffLinks})});
+      await execution.prepare?.({run,parameters,algorithmVersion:ALGORITHM_VERSION,profiles:profiles.map(p=>[p.id,p.analysis_revision,hashes.get(p.id)]),snapshot:hash({
+        working:snapshotHash(working, searchProfile), master:snapshotHash(master, searchProfile),
+        staff:snapshotHash(staff, p=>({...searchProfile(p),full_name:p.full_name,staff_id:p.staff_id,registration_number:p.registration_number})),staffLinks
+      })});
       await execution.created?.(id);
       await this.pool.query(`INSERT INTO workspace_search_profiles(search_run_id,profile_id,analysis_revision,analysis_hash,state,stages)
         SELECT $1,p.id,p.revision,p.hash,'PENDING','{}'::jsonb
@@ -256,78 +265,98 @@ class WorkspaceSearchService extends WorkspaceService {
         duplicateSettings: parameters.duplicateSettings || {}
       };
       const stageProgress = stage => progressSink ? progress => onProgress({ stage, ...progress }) : undefined;
-      onProgress?.({ stage: 'internal', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
-      const executeProfiles = (stage,input,options) => execution.profiles ? execution.profiles(stage,input,options) : runProfileSearch(input,options);
-      const internal = await executeProfiles('internal',{
-        ...input,
-        compareProfiles: working,
-        searchMode: 'task'
-      }, {
-        signal, onProgress: stageProgress('internal')
-      });
-      onProgress?.({ stage: 'colleagues', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
+      const archive = execution.returnIdOnly ? createArchiveWriter(this.pool, id, signal) : null;
+      const pairs = { keys: new Map(), complete: true };
       const sourceById = new Map(profiles.map(profile => [profile.id, profile]));
       const referenceCounts = { colleagues: colleagues.length, master: master.length, staff: staff.length, workspace: working.length };
-      const peerGroups = eligible.length && colleagues.length ? summarizeColleagueMatches((await executeProfiles('colleagues', {
-        ...input,
-        compareProfiles: colleagues,
-        searchMode: 'task'
-      }, {
-        signal, onProgress: stageProgress('colleagues')
-      })).results, sourceById, colleagues) : [];
-      colleagues = null;
-      onProgress?.({ stage: 'master', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
-      const shared = await executeProfiles('master',{
-        ...input,
-        compareProfiles: master.filter(profile => hasGenotype(profile.str_data)),
-        searchMode: 'workspace_master'
-      }, {
-        signal, onProgress: stageProgress('master')
-      });
+      const matchedStaff = new Set();
       const exclusions = new Map();
       for (const link of staffLinks) {
         if (!exclusions.has(link.workspace_profile_id)) exclusions.set(link.workspace_profile_id, []);
         exclusions.get(link.workspace_profile_id).push(link.published_id);
       }
-      onProgress?.({ stage: 'staff', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
-      const staffResult = await (execution.staff || runStaffSearch)({ referenceProfiles: eligible, staffProfiles: staff, resultBudget,
-        excludedStaffIds: [...exclusions], options: parameters.staffOptions }, { signal, onProgress: stageProgress('staff') });
-      // Match the main analyze-task route's final threshold filter, including
-      // its fallback when a legacy saved threshold is zero.
-      const staffThreshold = parameters.staffOptions.threshold || 5.5;
-      for (const group of staffResult.results) group.matches = group.matches.filter(match => match.finalScore >= staffThreshold);
-      const needed = input.comparisonAlgorithm === 'duplicate_v5' ? input.duplicateSettings.minLoci ?? 15 : input.minMatches;
-      const proofs = profiles.map(p => {
-        const count = Object.entries(p.str_data).filter(([locus, value]) => !input.ignoredLoci.includes(locus) &&
-          (input.comparisonAlgorithm === 'contamination' ? informativeAlleles(value).length : prepareLocusData(value).exactComparable)).length;
-        const staffCount = Object.entries(p.str_data).filter(([locus, value]) => !parameters.staffOptions.ignoredLoci.includes(locus) && informativeAlleles(value).length).length;
-        return {
-          profileId: p.id,
-          analysisRevision: p.analysis_revision,
-          hash: hashes.get(p.id),
-          state: !hasGenotype(p.str_data) ? 'NO_GENOTYPE' : count < needed || staffCount < parameters.staffOptions.minLociMatch ? 'INSUFFICIENT_DATA' : 'CHECKED',
-          comparedLoci: count
+
+      // Streaming searches retain only history keys and proof data. Legacy
+      // callers requesting the result inline still get the original object.
+      const runStage = async (stage, candidates) => {
+        onProgress({ stage, status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
+        const fingerprintCache = new Map();
+        const byId = stage !== 'staff' && new Map(candidates.map(p => [p.id, p]));
+        const enrich = (profile, source) => {
+          profile.expertise_type = source?.expertise_type ?? null;
+          if (profile.expertise_type === 'staff' && !source.internal_number) profile.full_name = source.full_name;
         };
-      });
-      const workingById = new Map(working.map(profile => [profile.id, profile]));
-      const masterById = new Map(master.map(profile => [profile.id, profile]));
-      for (const stage of [internal, shared]) for (const group of stage.results) {
-        group.reference.str_data = sourceById.get(group.reference.id)?.str_data || {};
-        accountSearchResult(resultBudget, group.reference);
-      }
-      // Preserve raw genotypes from the same scoped search snapshot, once per
-      // matched staff member. Worker scores/details remain unchanged.
-      const matchedStaff = new Set();
-      for (const group of staffResult.results) for (const match of group.matches) matchedStaff.add(match.staffId);
-      const staffGroups = staffResult.results.map(group => {
-        if (!group.matches.length) return group;
-        const p = sourceById.get(group.profileId);
-        return { ...group, reference: { id: p.id, internal_number: p.internal_number, year: p.year, str_data: p.str_data } };
-      });
+        const prepare = groups => {
+          if (stage === 'colleagues') return summarizeColleagueMatches(groups, sourceById, byId);
+          if (stage === 'staff') {
+            for (const group of groups) {
+              // Preserve the main analyze-task route's fallback for a zero threshold.
+              group.matches = group.matches.filter(match => match.finalScore >= (parameters.staffOptions.threshold || 5.5));
+              if (!group.matches.length) continue;
+              for (const match of group.matches) matchedStaff.add(match.staffId);
+              const p = sourceById.get(group.profileId);
+              group.reference = { id: p.id, internal_number: p.internal_number, year: p.year, str_data: p.str_data };
+              enrich(group.reference, p);
+              accountSearchResult(resultBudget, group.reference);
+            }
+            return groups;
+          }
+          for (const group of groups) {
+            const source = sourceById.get(group.reference.id);
+            group.reference.str_data = source.str_data;
+            enrich(group.reference, source);
+            accountSearchResult(resultBudget, group.reference);
+            // After a checkpoint round trip preview and full matches no longer alias.
+            for (const matches of [group.matches, group.exportMatches]) {
+              for (const match of matches || []) enrich(match, byId.get(match.id));
+            }
+          }
+          if (archive) {
+            stagePairs(stage, groups, { includeMatches: false, into: pairs, fingerprintCache });
+            return snapshotStage({ results: groups }).results;
+          }
+          return groups;
+        };
+        const options = { signal, onProgress: stageProgress(stage) };
+        if (archive) options.onPart = (part, workerIndex) => archive.write(stage, prepare(part.results), workerIndex);
+        let part;
+        if (stage === 'colleagues' && (!eligible.length || !candidates.length)) return { results: [] };
+        if (stage === 'staff') {
+          part = await (execution.staff || runStaffSearch)({ referenceProfiles: eligible, staffProfiles: candidates, resultBudget,
+            excludedStaffIds: [...exclusions], options: parameters.staffOptions }, options);
+        } else {
+          const stageInput = { ...input, compareProfiles: candidates, searchMode: stage === 'master' ? 'workspace_master' : 'task' };
+          part = execution.profiles ? await execution.profiles(stage, stageInput, options) : await runProfileSearch(stageInput, options);
+        }
+        if (!archive) part.results = prepare(part.results);
+        else if (part.results.length) {
+          await options.onPart(part);
+          part.results = [];
+        }
+        return part;
+      };
+
+      const internal = await runStage('internal', working);
+      working = null;
+      const peerGroups = (await runStage('colleagues', colleagues)).results;
+      colleagues = null;
+      const shared = await runStage('master', master.filter(profile => hasGenotype(profile.str_data)));
+      master = null;
+      const staffResult = await runStage('staff', staff);
+      const proofs = profiles.map(p => ({
+        profileId: p.id,
+        analysisRevision: p.analysis_revision,
+        hash: hashes.get(p.id),
+        ...searchEligibility(p.str_data, parameters)
+      }));
       const staffProfiles = staff.filter(profile => matchedStaff.has(profile.id)).map(p => ({
         id: p.id, internal_number: p.registration_number || (p.source_workspace_profile_id ? '' : p.staff_id),
         full_name: p.full_name, year: p.year, str_data: p.str_data
       }));
+      if (archive) {
+        await archive.write('staffProfiles', staffProfiles);
+        await archive.write('profiles', proofs);
+      }
       const result = {
         id,
         algorithmVersion: ALGORITHM_VERSION,
@@ -335,22 +364,15 @@ class WorkspaceSearchService extends WorkspaceService {
         internal,
         colleagues: { results: peerGroups },
         master: shared,
-        staff: staffGroups,
-        staffProfiles,
+        staff: staffResult.results,
+        staffProfiles: archive ? [] : staffProfiles,
         staffExecution: { mode: staffResult.mode, workerCount: staffResult.workerCount, comparisons: staffResult.comparisons },
-        profiles: proofs,
+        profiles: archive ? [] : proofs,
         referenceCounts
       };
-      visitResultProfiles(result, (profile, scope) => {
-        const source = (scope === 'master' ? masterById : workingById).get(profile.id);
-        profile.expertise_type = source?.expertise_type ?? null;
-        if (profile.expertise_type === 'staff' && !source.internal_number) profile.full_name = source.full_name;
-      });
-      workingById.clear();
-      masterById.clear();
-      working = master = null;
       assertSearchMemory();
-      const pairs = collectDuplicatePairs(result, { includeMatches: !execution.returnIdOnly });
+      if (!archive) collectDuplicatePairs(result, { into: pairs });
+      const snapshot = archive ? archive.manifest(result) : { ...result, internal: snapshotStage(internal), master: snapshotStage(shared) };
       const historyScope = [w.id, user.id, user.organization_id, ALGORITHM_VERSION];
       onProgress?.({ stage: 'saving', status: 'running' });
       await this.transaction(async c => {
@@ -359,6 +381,7 @@ class WorkspaceSearchService extends WorkspaceService {
         if (current.analysis_revision !== run.workspace_revision || refs.master_revision !== run.master_revision || refs.staff_revision !== run.staff_revision) throw err('Данные изменились во время поиска. Повторите полный поиск.', 409, 'SEARCH_STALE');
         if (signal?.aborted) throw err('Поиск отменён.', 409, 'CANCELLED');
         await execution.beforeCommit?.(c);
+        if (archive) await checkArchive(c, id, snapshot);
         const finalProofs = proofs.map(proof => ({ profile_id: proof.profileId, revision: proof.analysisRevision, hash: proof.hash, state: proof.state, stages: proof.state === 'CHECKED' ? {
           internal: true,
           master: true,
@@ -374,15 +397,16 @@ class WorkspaceSearchService extends WorkspaceService {
           ON CONFLICT(search_run_id,profile_id) DO UPDATE SET state=EXCLUDED.state,stages=EXCLUDED.stages`, [id, JSON.stringify(finalProofs)]);
         const { rows: [saved] } = await c.query(`UPDATE workspace_search_runs
           SET state='complete',completed_at=clock_timestamp(),encrypted_result=$1,duplicate_pair_keys=$2,duplicate_history_complete=$3
-          WHERE id=$4 RETURNING completed_at::text AS completed_at`,
-        [seal({ ...result, internal: snapshotStage(internal), master: snapshotStage(shared) }), [...pairs.keys.keys()], pairs.complete, id]);
+          WHERE id=$4 AND state='running' RETURNING completed_at::text AS completed_at`,
+        [seal(snapshot), [...pairs.keys.keys()], pairs.complete, id]);
+        if (!saved) throw err('Поиск остановлен до сохранения результата.', 409, 'SEARCH_INCOMPLETE');
         if (!execution.returnIdOnly) await annotateDuplicateHistory(c, pairs, { scope: historyScope, completedAt: saved.completed_at, runId: id });
         await execution.complete?.(c,id);
       });
       onProgress?.({ stage: 'complete', status: 'running' });
       return execution.returnIdOnly ? { id } : result;
     } catch (e) {
-      await this.pool.query("UPDATE workspace_search_runs SET state=$1,error_code=$2,completed_at=now() WHERE id=$3", [signal?.aborted ? 'cancelled' : 'failed', e.code || 'SEARCH_FAILED', id]);
+      await this.pool.query("UPDATE workspace_search_runs SET state=$1,error_code=$2,completed_at=now() WHERE id=$3 AND state='running'", [signal?.aborted ? 'cancelled' : 'failed', e.code || 'SEARCH_FAILED', id]);
       throw e;
     }
   }
@@ -414,11 +438,11 @@ class WorkspaceSearchService extends WorkspaceService {
     [run.workspace_id, user.id, user.organization_id, run.workspace_revision, run.master_revision, [...missing.workspace.keys()], [...missing.master.keys()]]);
     for (const row of rows) for (const profile of missing[row.scope].get(row.id) || []) profile.expertise_type = row.expertise_type;
   }
-  async search(user, id, { duplicateHistory = false, matchesOnly = false, archiveView = false } = {}) {
+  async search(user, id, { duplicateHistory = false, matchesOnly = false, archiveView = false, streamView = false, stages } = {}) {
     requireUser(user, matchesOnly);
     const {
       rows
-    } = await this.pool.query(`SELECT id, workspace_id, workspace_revision, master_revision, state, error_code, encrypted_result, algorithm_version,
+    } = await this.pool.query(`SELECT id, workspace_id, workspace_revision, master_revision, state, error_code, encrypted_result, algorithm_version, duplicate_history_complete,
       completed_at::text AS completed_at,started_at < now() - interval '${MANUAL_SEARCH_TIMEOUT_MS} milliseconds' AS past_deadline,
       NOT $4::boolean OR EXISTS (
         SELECT 1 FROM personal_workspaces w JOIN workspace_reference_versions v ON v.organization_id=w.organization_id
@@ -438,25 +462,32 @@ class WorkspaceSearchService extends WorkspaceService {
       }
       if (!run.encrypted_result || !run.completed_at) throw err('Результат поиска не сохранён. Повторите поиск.', 409, 'SEARCH_INCOMPLETE');
     }
-    let result = {
-      id: run.id,
-      state: run.state,
-      errorCode: run.error_code,
-      ...(run.encrypted_result ? unseal(run.encrypted_result) : {}),
-      completedAt: run.completed_at,
-      outdated: run.algorithm_version !== ALGORITHM_VERSION
+    const metadata = { id: run.id, state: run.state, completedAt: run.completed_at, outdated: run.algorithm_version !== ALGORITHM_VERSION };
+    const history = {
+      scope: [run.workspace_id, user.id, user.organization_id, run.algorithm_version],
+      completedAt: run.completed_at, runId: run.id
     };
+    let snapshot = run.encrypted_result && run.state === 'complete' ? unseal(run.encrypted_result) : {};
+    if (isChunked(snapshot)) {
+      await checkArchive(this.pool, run.id, snapshot);
+      if (streamView && (matchesOnly || archiveView)) {
+        const annotate = duplicateHistory && !metadata.outdated
+          ? await archiveHistoryAnnotator(this.pool, history, run.duplicate_history_complete)
+          : undefined;
+        return streamMatches(this.pool, snapshot, {
+          ...metadata, parameters: snapshot.parameters, referenceCounts: snapshot.referenceCounts
+        }, annotate);
+      }
+      snapshot = await materializeArchive(this.pool, snapshot, stages);
+    }
+    let result = { ...snapshot, ...metadata, errorCode: run.error_code };
     if (matchesOnly || archiveView) result = matchesView(result);
     else for (const stage of [result.internal, result.master]) for (const group of stage?.results || []) {
       if (!group.exportMatches && group.matches?.length === group.matchCount) group.exportMatches = group.matches;
     }
     if (run.state === 'complete' && run.encrypted_result) await this.restoreResultTypes(result, run, user);
     if (duplicateHistory && !result.outdated && run.state === 'complete' && run.encrypted_result && run.completed_at) {
-      await annotateDuplicateHistory(this.pool, collectDuplicatePairs(result), {
-        scope: [run.workspace_id, user.id, user.organization_id, run.algorithm_version],
-        completedAt: run.completed_at,
-        runId: id
-      });
+      await annotateDuplicateHistory(this.pool, collectDuplicatePairs(result), history);
     }
     return result;
   }
@@ -504,7 +535,7 @@ class WorkspaceSearchService extends WorkspaceService {
         published: existing.filter(pub => profiles.some(p => p.id === pub.workspace_profile_id && p.analysis_revision === pub.analysis_revision)),
         replayed: true
       };
-      const run = (await c.query("SELECT * FROM workspace_search_runs WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND organization_id=$4 AND state='complete'", [searchRunId, w.id, user.id, user.organization_id])).rows[0];
+      const run = (await c.query("SELECT id,algorithm_version,workspace_revision,master_revision,staff_revision FROM workspace_search_runs WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND organization_id=$4 AND state='complete'", [searchRunId, w.id, user.id, user.organization_id])).rows[0];
       if (!run || run.algorithm_version !== ALGORITHM_VERSION || run.workspace_revision !== w.analysis_revision || run.master_revision !== refs.master_revision || run.staff_revision !== refs.staff_revision) throw err('Нужен актуальный полный поиск выбранных объектов.', 409, 'FULL_SEARCH_REQUIRED');
       const proofs = (await c.query('SELECT * FROM workspace_search_profiles WHERE search_run_id=$1', [run.id])).rows;
       for (const p of pending) {

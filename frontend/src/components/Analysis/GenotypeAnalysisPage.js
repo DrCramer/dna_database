@@ -55,8 +55,8 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
   const [duplicateExportBusy, setDuplicateExportBusy] = useState(false);
   const [duplicateExportProgress, setDuplicateExportProgress] = useState('');
   const [minMatches, setMinMatches] = useState(() => {
-    const saved = localStorage.getItem('minMatches');
-    return saved ? parseInt(saved) : 15;
+    const saved = Number(localStorage.getItem('minMatches'));
+    return Number.isInteger(saved) && saved >= 1 && saved <= 500 ? saved : 15;
   });
 
   // Сохраняем minMatches
@@ -64,6 +64,13 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
     localStorage.setItem('minMatches', minMatches.toString());
   }, [minMatches]);
   const [showSettings, setShowSettings] = useState(false);
+  const minMatchesField = useRef(null);
+  function closeSearchSettings() {
+    const field = minMatchesField.current;
+    if (field && !field.reportValidity()) return;
+    if (field) setMinMatches(field.valueAsNumber);
+    setShowSettings(false);
+  }
   const [searching, setSearching] = useState(false);
   const [showDnaLoading, setShowDnaLoading] = useState(false);
   const [searchProgress, setSearchProgress] = useState({ stage: '', current: 0, total: 0 });
@@ -3718,29 +3725,26 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
           onClick={(e) => {
             // Закрываем только если клик на самом overlay
             if (e.target === e.currentTarget) {
-              setShowSettings(false);
+              closeSearchSettings();
             }
           }}
         >
           <div className="modal-content settings-modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h3>⚙️ Настройки поиска</h3>
-              <button onClick={() => setShowSettings(false)} className="close-btn" aria-label="Закрыть">×</button>
+              <button onClick={closeSearchSettings} className="close-btn" aria-label="Закрыть">×</button>
             </div>
             <div className="modal-body">
-              <div className="setting-row">
-                <label>Минимум совпадений:</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="24"
-                  value={minMatches}
-                  onChange={(e) => setMinMatches(parseInt(e.target.value) || 15)}
-                 className="form-input"/>
-              </div>
-              <div className="setting-info">
-                Для 24 локусов рекомендуется значение ≥ 15
-              </div>
+              {comparisonAlgorithm !== 'duplicate_v5' && <>
+                <div className="setting-row">
+                  <label htmlFor="analysis-min-matches">{comparisonAlgorithm === 'standard' ? 'Минимум полностью совпавших локусов' : 'Минимум совпавших локусов'}</label>
+                  <input id="analysis-min-matches" ref={minMatchesField} className="form-input" type="number"
+                    min="1" max="500" step="1" required defaultValue={minMatches} />
+                </div>
+                <div className="setting-info">
+                  Для 24 локусов рекомендуется значение ≥ 15
+                </div>
+              </>}
 
               <div className="setting-row settings-section-start">
                 <label>Алгоритм сравнения:</label>
@@ -3806,7 +3810,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
                   </div>
 
                   <div className="setting-row setting-row-stacked">
-                    <label>Мин. локусов: {duplicateSettings.minLoci}</label>
+                    <label>Минимум сравнимых локусов: {duplicateSettings.minLoci}</label>
                     <input
                       type="range"
                       min="8"
@@ -3821,7 +3825,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
                     />
                   </div>
                   <div className="setting-info">
-                    Минимальное количество сравненных локусов
+                    Учитываются и несовпадения. Должны выполняться все три условия.
                   </div>
 
                   {/* Легенда типов совпадений */}
@@ -3977,6 +3981,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
             <div className="modal-footer">
               <button
                 onClick={() => {
+                  if (minMatchesField.current) minMatchesField.current.value = '15';
                   setMinMatches(15);
                   setComparisonAlgorithm('standard');
                   setDuplicateSettings({
@@ -3990,7 +3995,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
               >
                 🔄 Сбросить по умолчанию
               </button>
-              <button onClick={() => setShowSettings(false)} className="btn-primary btn">
+              <button onClick={closeSearchSettings} className="btn-primary btn">
                 Сохранить
               </button>
             </div>

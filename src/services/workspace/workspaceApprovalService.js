@@ -1,8 +1,10 @@
+const { partialSearchStates } = require('./workspaceSearchEligibility');
 const { randomUUID } = require('node:crypto');
 const { WorkspaceSearchService, ALGORITHM_VERSION } = require('./workspaceSearchService');
 const { requireUser, objectFromDB, isMasterApprovalProof, err } = require('./workspaceService');
 const { analysisHash, hash, validateObject, hasGenotype } = require('../../utils/objectImportV2');
 const { seal, unseal } = require('./workspaceCrypto');
+const { checkArchive, readStage, isChunked } = require('./workspaceSearchArchive');
 const { groupApprovalProblems } = require('../../utils/workspaceApprovalProblems');
 const searchInstruction = 'Закройте окно и нажмите «Полный поиск выбранных» для всей заявки.';
 const problemReasons = {
@@ -167,6 +169,7 @@ class WorkspaceApprovalService extends WorkspaceSearchService {
         profiles: targets.resolved.map(({ profile: p, targetId, replaceExisting }) => ({
           id: p.id, objectNumber: p.internal_number, year: p.year, expertiseType: p.expertise_type,
           withoutGenotype: !hasGenotype(p.str_data), belowSearchThreshold: proofByProfile.get(p.id)?.state === 'INSUFFICIENT_DATA',
+          ...partialSearchStates(proofByProfile.get(p.id)?.state, p.str_data, w.analysis_parameters),
           targetId, replaceExisting
         })),
         count: profiles.length
@@ -240,7 +243,10 @@ class WorkspaceApprovalService extends WorkspaceSearchService {
     // Only the saved selection is exposed; never query the author's other private profiles.
     const profiles=(await c.query(`SELECT * FROM dna_profiles WHERE id=ANY($1::uuid[]) AND workspace_id=$2 AND user_id=$3 AND organization_id=$4 ORDER BY id ${lock?'FOR UPDATE':''}`,[items.map(i=>i.profile_id),a.workspace_id,a.author_id,user.organization_id])).rows;
     const refs=(await c.query(`SELECT * FROM workspace_reference_versions WHERE organization_id=$1 ${lock?'FOR UPDATE':''}`,[user.organization_id])).rows[0];
-    const run=(await c.query('SELECT * FROM workspace_search_runs WHERE id=$1',[a.search_run_id])).rows[0];
+    const run=(await c.query(`SELECT id,workspace_id,owner_id,organization_id,state,completed_at,mode,algorithm_version,
+      workspace_revision,master_revision,staff_revision,encrypted_result FROM workspace_search_runs
+      WHERE id=$1 AND workspace_id=$2 AND owner_id=$3 AND organization_id=$4`,
+    [a.search_run_id,a.workspace_id,a.author_id,user.organization_id])).rows[0];
     const { problems, proofByProfile } = await this.checkReadiness(c, w, profiles, run, refs);
     for (const issue of problems) {
       if (issue.instruction === searchInstruction) issue.instruction = 'После возврата заявки автору нужно выполнить новый полный поиск и отправить заявку повторно.';
@@ -258,11 +264,30 @@ class WorkspaceApprovalService extends WorkspaceSearchService {
         problems.push(problem(p || { id: item.profile_id }, 'TARGET_CHANGED'));
       }
     }
-    const result=run?.encrypted_result ? unseal(run.encrypted_result) : {};
+    const result=run?.state==='complete' && run.encrypted_result ? unseal(run.encrypted_result) : {};
     const chosen=new Set(items.map(i=>i.profile_id));
-    const matches={internal:(result.internal?.results||[]).filter(g=>chosen.has(g.reference.id)),master:(result.master?.results||[]).filter(g=>chosen.has(g.reference.id)),staff:(result.staff||[]).filter(g=>chosen.has(g.profileId))};
-    // Internal matches can contain another private profile. Expose only comparison evidence, no genotype or unrelated identifiers.
-    matches.internal=matches.internal.map(g=>({reference:{id:g.reference.id},matches:(g.exportMatches||g.matches).map(m=>({matchCount:m.matchCount,matchedLoci:m.matchedLoci,algorithm:m.algorithm}))}));
+    const matches={internal:[],master:[],staff:[]};
+    // Filter each page before retaining it. Only comparison evidence may be
+    // exposed for other private profiles, never their identifiers or genotypes.
+    const retain = (stage, groups) => {
+      for (const group of groups) {
+        if (!chosen.has(stage === 'staff' ? group.profileId : group.reference.id)) continue;
+        matches[stage].push(stage !== 'internal' ? group : {
+          reference: { id: group.reference.id },
+          matches: (group.exportMatches || group.matches).map(({ matchCount, matchedLoci, algorithm }) => ({ matchCount, matchedLoci, algorithm }))
+        });
+      }
+    };
+    if (isChunked(result)) {
+      await checkArchive(c, run.id, result);
+      for (const stage of Object.keys(matches)) {
+        for await (const rows of readStage(c, result, stage)) retain(stage, rows);
+      }
+    } else {
+      retain('internal', result.internal?.results || []);
+      retain('master', result.master?.results || []);
+      retain('staff', result.staff || []);
+    }
     const token=hash({id:a.id,state:a.state,profiles:profiles.map(objectFromDB),items,targets:targets.map(p=>({id:p.id,fingerprint:targetFingerprint(p)})),problems});
     return {id:a.id,state:a.state,authorId:a.author_id,authorName:a.author_name,deciderName:a.decider_name,submittedAt:a.submitted_at,decidedAt:a.decided_at,decisionComment:a.decision_comment,
       searchRunId:a.search_run_id,analysisCompletedAt:a.analysis_completed_at,reviewToken:token,requiresSearch:problems.length>0,problems,
@@ -271,6 +296,8 @@ class WorkspaceApprovalService extends WorkspaceSearchService {
         return {
           ...objectFromDB(p), isActive: p.is_active, withoutGenotype: !hasGenotype(p.str_data),
           belowSearchThreshold: proofByProfile.get(p.id)?.state === 'INSUFFICIENT_DATA',
+          ...partialSearchStates(proofByProfile.get(p.id)?.state, p.str_data,
+            item.analysis_revision === p.analysis_revision ? result.parameters : null),
           targetId: item.target_id, replaceExisting: item.replace_existing
         };
       }), matches,

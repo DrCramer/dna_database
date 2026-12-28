@@ -39,7 +39,7 @@ export default function WorkspaceStaffSettings({ options, onSave, onClose }) {
         <label>Алгоритм контаминации<select className="form-select" value={value.useV5Algorithm ? 'v5' : value.useV4Algorithm ? 'v4' : 'v1.5'} onChange={e => setValue(current => ({ ...current, useV4Algorithm: e.target.value === 'v4', useV5Algorithm: e.target.value === 'v5' }))}><option value="v5">v5.0 — LCN и деградация</option><option value="v4">v4.0 — нормализация</option><option value="v1.5">v1.5 — реконструкция профиля</option></select></label>
         <div className="workspace-staff-settings-grid">
           {number('threshold', 'Порог отображения', 0.5, 100, 'any')}
-          {number('minLociMatch', 'Минимум локусов', 1, 500)}
+          {number('minLociMatch', 'Минимум совпавших локусов', 1, 500)}
           {number('criticalAlleleCount', 'Критическое число аллелей', 1, 100)}
           {number('weightCriticalLocus', 'Вес критического локуса', 0, 100, 'any')}
           {number('stutterThreshold', 'Порог stutter', 0, 1, 'any')}

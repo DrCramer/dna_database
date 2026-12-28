@@ -1,3 +1,4 @@
+const { partialSearchStates } = require('./workspaceSearchEligibility');
 const {
   normalizeStoredImportFilename,
   decodeUploadFilename
@@ -277,6 +278,7 @@ class WorkspaceService {
           destination: p.destination,
           searchRunId: p.search_id ?? null,
           searchState,
+          ...partialSearchStates(searchState, p.str_data, w.analysis_parameters),
           readyForMasterApproval: p.expertise_type !== 'staff' && !!currentSearch(p) &&
             isMasterApprovalProof(p.proof_state, p.proof_stages, searchState !== 'NO_GENOTYPE'),
           state: p.approval_state === 'pending' ? 'PENDING_APPROVAL' : p.approval_state === 'returned' ? 'RETURNED' : p.approval_state === 'rolled_back' ? 'ROLLED_BACK' : p.published_id ? 'PUBLISHED' : searchState

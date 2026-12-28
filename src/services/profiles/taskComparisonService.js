@@ -23,7 +23,7 @@ function createLocusPreparer(ignoredSet) {
   };
 }
 
-function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true, resultBudget }, { onProgress } = {}) {
+function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true, resultBudget }, { onProgress, onGroup } = {}) {
     const thresholds = {
       minScore: duplicateSettings.minScore ?? 15,
       minPercentage: duplicateSettings.minPercentage ?? 80,
@@ -43,6 +43,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
 
     // Выполняем сравнение
     const results = [];
+    const emit = onGroup || (group => results.push(group));
     let comparisonCount = 0, candidateComparisons = 0;
 
     const candidatesFor = comparisonAlgorithm === 'standard' && useCandidateIndex ? createExactCandidateIndex(processedCompare, minMatches) : null;
@@ -201,7 +202,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
       if (matches.length > 0) {
         matches.sort((a, b) => b.matchCount - a.matchCount);
 
-        results.push({
+        emit({
           reference: {
             id: refProfile.id,
             sample_name: refProfile.sample_name,
@@ -222,7 +223,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
     return { results, comparisons: comparisonCount, candidateComparisons };
 }
 
-function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true }, { onProgress } = {}) {
+function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true }, { onProgress, onGroup } = {}) {
     const thresholds = {
       minScore: duplicateSettings.minScore ?? 15,
       minPercentage: duplicateSettings.minPercentage ?? 80,
@@ -251,6 +252,7 @@ function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatc
 
     // Выполняем сравнение
     const results = [];
+    const emit = onGroup || (group => results.push(group));
     let comparisonCount = 0, candidateComparisons = 0;
 
     const candidatesFor = comparisonAlgorithm === 'standard' && useCandidateIndex ? createExactCandidateIndex(processedCompareProfiles, minMatches) : null;
@@ -374,7 +376,7 @@ function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatc
           return b.matchingLoci - a.matchingLoci;
         });
 
-        results.push({
+        emit({
           reference: {
             id: refProfile.id,
             sample_name: refProfile.sample_name,

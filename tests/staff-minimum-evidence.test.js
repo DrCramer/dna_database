@@ -2,11 +2,37 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const Analyzer=require('../src/services/contamination/staffContaminationAnalyzer');
 const {runStaffSearch}=require('../src/services/contamination/staffSearchWorkerExecutor');
 const {getAnalysisLoci}=require('../src/utils/analysisLoci');
+const {countUsableStaffLoci}=require('../src/utils/staffLoci');
 const baseline=require('./fixtures/staff-search-baseline.json');
 const loci=['TH01','D3S1358','D5S818','D21S11','vWA','FGA','D13S317','D7S820'];
 const data=Object.fromEntries(loci.map(locus=>[locus,['12','13']]));
 const staff={id:'SYN-staff',staff_id:'SYN-control',full_name:'SYN',str_data:{...data,rs199815934:['1']}};
 const versions=[{useV4Algorithm:false,useV5Algorithm:false},{useV4Algorithm:true,useV5Algorithm:false},{useV4Algorithm:false,useV5Algorithm:true}];
+
+test('Для сотрудников считаются разные доступные локусы, включая частично известные, с учётом исключений', () => {
+  const sample = { ...data, th01: ['12'], gender: ['1'], D7S820: ['*'], D2S441: ['F'], D16S539: ['?'] };
+  assert.equal(countUsableStaffLoci(null), 0);
+  assert.equal(countUsableStaffLoci(sample, {}), 7);
+  sample.D7S820 = ['12', '*'];
+  assert.equal(countUsableStaffLoci(sample, {}), 8);
+  assert.equal(countUsableStaffLoci(sample, { ignoredLoci: ['D7S820'] }), 7);
+  const analyzer = new Analyzer(null, { quiet: true, cacheAlleles: true });
+  const parse = value => analyzer.parseAlleles(value);
+  assert.equal(countUsableStaffLoci(sample, {}, ['TH01', 'th01', 'D7S820', 'D16S539', 'gender'], parse), 2);
+  assert.equal(countUsableStaffLoci(sample, { ignoredLoci: ['TH01', 'th01'] }, ['TH01', 'th01', 'D7S820'], parse), 1);
+  assert.equal(countUsableStaffLoci(sample, {}, [], parse), 0);
+});
+
+test('Для семи доступных локусов допуск к проверке сотрудников определяется собственным минимумом', async () => {
+  const sample = { id: 'SYN-seven', str_data: { ...data, D7S820: ['*'], th01: ['12', '13'], gender: ['1'] } };
+  const analyzer = new Analyzer(null, { quiet: true, cacheAlleles: true });
+  for (const version of versions) {
+    const options = { ...version, minLociMatch: 8, threshold: 0 };
+    assert.equal(countUsableStaffLoci(sample.str_data, options), 7);
+    assert.deepEqual(await analyzer.detectStaffContamination(sample, [staff], options), []);
+    assert.equal((await analyzer.detectStaffContamination(sample, [staff], { ...options, minLociMatch: 7 })).length, 1);
+  }
+});
 
 test('Звёздочки не совпадают; один RS-маркер при остальных пустых STR не достигает минимума ни в одной версии',async()=>{
  for(const version of versions) for(const token of ['*','**','?','OL','F','—']) {

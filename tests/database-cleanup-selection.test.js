@@ -62,3 +62,14 @@ test('Year scope accepts only an explicit integer for one employee and narrows d
   assert.ok(!spec.ops.find(op=>op.table==='match_results').where.includes('analyzed_by=$1'));
   assert.deepEqual(plan.parameters('SELECT $1,$2,$3',spec.values),spec.values);
 });
+
+test('Search chunks follow the selected run scope and nothing explicitly deletes rollback records', () => {
+  const target = { id: 'a1111111-1111-4111-8111-111111111111', organization_id: 'a2222222-2222-4222-8222-222222222222' };
+  for (const spec of [plan.operations(['results']), plan.operations(['personal'], target), plan.operations(['personal'], target, 2026)]) {
+    const index = spec.ops.findIndex(op => op.table === 'workspace_search_result_chunks');
+    assert(index >= 0 && index < spec.ops.findIndex(op => op.table === 'workspace_search_runs'));
+    assert.equal(spec.ops[index].action, 'delete');
+    assert.equal(spec.ops[index].where, spec.runs ? `(search_run_id IN (${spec.runs})) AND (true)` : 'true');
+    assert(!spec.ops.some(op => ['workspace_master_rollbacks', 'workspace_master_publication_versions'].includes(op.table)));
+  }
+});

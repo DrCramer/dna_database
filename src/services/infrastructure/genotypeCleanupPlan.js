@@ -6,8 +6,11 @@ const CATEGORIES = {
 const TABLES = {
   dna_profiles: 'Личные и старые профили', master_array_profiles: 'Профили мастер-массива', staff_profiles: 'Эталоны сотрудников',
   workspace_import_drafts: 'Черновики импорта', workspace_search_runs: 'Поиски личных массивов', workspace_search_profiles: 'Снимки проверенных профилей',
+  workspace_search_result_chunks: 'Части сохранённых результатов поиска',
   workspace_search_jobs: 'Задания ночного поиска', workspace_search_job_chunks: 'Этапы ночного поиска', workspace_search_job_events: 'События ночного поиска',
   workspace_publications: 'Связи публикаций с удаляемыми профилями', workspace_master_approvals: 'Заявки, зависящие от удаляемых профилей, и ожидающие заявки',
+  // 044 links these tables to their owners via ON DELETE CASCADE. Only lock and check them here.
+  workspace_master_publication_versions: 'Версии публикаций', workspace_master_rollbacks: 'Журнал откатов',
   workspace_master_approval_items: 'Объекты в сбрасываемых заявках', workspace_master_approval_pending: 'Ожидающие согласования',
   match_results: 'Результаты сравнения', contamination_analysis: 'Результаты контаминации', bayesian_analysis_results: 'Результаты Bayesian',
   sample_quality_metrics: 'Оценки качества', profile_contamination_log: 'История совпадений', task_results: 'Результаты задач', duplicate_group_comments: 'Комментарии к группам дубликатов'
@@ -42,16 +45,30 @@ async function tables(client) {
   return (await client.query("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename=ANY($1::text[]) ORDER BY tablename", [Object.keys(TABLES)])).rows.map(r => r.tablename);
 }
 async function validateDependencies(client, list) {
-  const extra = (await client.query(`SELECT conrelid::regclass::text child FROM pg_constraint WHERE contype='f' AND confrelid=ANY($1::regclass[]) AND NOT conrelid=ANY($1::regclass[])`, [list.map(quote)])).rows;
+  const leaves = ['workspace_master_publication_versions', 'workspace_master_rollbacks', 'workspace_search_result_chunks'];
+  const extra = (await client.query(`SELECT conrelid::regclass::text child FROM pg_constraint
+    WHERE contype='f' AND confrelid=ANY($1::regclass[])
+    AND (NOT conrelid=ANY($1::regclass[]) OR confrelid=ANY($2::regclass[]))`,
+    [list.map(quote), leaves.filter(table => list.includes(table)).map(quote)])).rows;
   if (extra.length) throw Object.assign(Error('Обнаружены новые зависимости данных. Очистка отключена до проверки схемы.'), { status: 409 });
-  const genotypeReferences = (await client.query(`SELECT c.relname child,p.relname parent,k.confdeltype,
+  const expectedLinks = {
+    master_array_profiles: ['dna_profiles', 'source_workspace_profile_id', ['a', 'r']],
+    staff_profiles: ['dna_profiles', 'source_workspace_profile_id', ['a', 'r']],
+    workspace_master_publication_versions: ['workspace_publications', 'publication_id', ['c']],
+    workspace_master_rollbacks: ['workspace_master_approvals', 'approval_id', ['c']],
+    workspace_search_result_chunks: ['workspace_search_runs', 'search_run_id', ['c']]
+  };
+  const scopedReferences = (await client.query(`SELECT c.relname child,p.relname parent,k.confdeltype,
     ARRAY(SELECT a.attname FROM unnest(k.conkey) WITH ORDINALITY x(attnum,n) JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=x.attnum ORDER BY x.n)::text[] columns,
     ARRAY(SELECT a.attname FROM unnest(k.confkey) WITH ORDINALITY x(attnum,n) JOIN pg_attribute a ON a.attrelid=k.confrelid AND a.attnum=x.attnum ORDER BY x.n)::text[] parent_columns
     FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid JOIN pg_class p ON p.oid=k.confrelid
     WHERE k.contype='f' AND k.confrelid=ANY($1::regclass[]) AND k.conrelid=ANY($2::regclass[])`,
-    [list.map(quote), ['dna_profiles','master_array_profiles','staff_profiles'].filter(table => list.includes(table)).map(quote)])).rows;
-  if (genotypeReferences.some(ref => !['master_array_profiles','staff_profiles'].includes(ref.child) || ref.parent !== 'dna_profiles'
-    || JSON.stringify(ref.columns) !== '["source_workspace_profile_id"]' || JSON.stringify(ref.parent_columns) !== '["id"]' || !['a','r'].includes(ref.confdeltype))) {
+    [list.map(quote), Object.keys(expectedLinks).filter(table => list.includes(table)).map(quote)])).rows;
+  if (scopedReferences.some(ref => {
+    const [parent, column, actions] = expectedLinks[ref.child] || [];
+    return !parent || ref.parent !== parent || ref.columns.length !== 1 || ref.columns[0] !== column
+      || ref.parent_columns.length !== 1 || ref.parent_columns[0] !== 'id' || !actions.includes(ref.confdeltype);
+  })) {
     throw Object.assign(Error('Обнаружены новые связи генотипов. Выборочная очистка отключена до проверки схемы.'), { status: 409 });
   }
 }
@@ -83,6 +100,7 @@ function operations(selection, target = null, year = null) {
   remove('workspace_publications', publications);
   remove('workspace_master_approvals', `id IN (${approvals})`);
   const keepProof = `EXISTS(SELECT 1 FROM public.workspace_master_approval_items i WHERE i.search_run_id=workspace_search_profiles.search_run_id AND i.profile_id=workspace_search_profiles.profile_id AND i.approval_id NOT IN (${approvals}))`;
+  remove('workspace_search_result_chunks');
   remove('workspace_search_profiles', `NOT (${keepProof})`);
   reset('workspace_search_profiles', `(${keepProof}) AND (state<>'PENDING' OR stages<>'{}'::jsonb)`, "state='PENDING',stages='{}'::jsonb", 'Сброс проверок, сохраняемых для истории согласований');
   const deleteRun = `NOT EXISTS(SELECT 1 FROM public.workspace_publications p WHERE p.search_run_id=workspace_search_runs.id AND NOT (${publications})) AND NOT EXISTS(SELECT 1 FROM public.workspace_master_approvals a WHERE a.search_run_id=workspace_search_runs.id AND a.id NOT IN (${approvals}))`;
@@ -101,7 +119,8 @@ function operations(selection, target = null, year = null) {
   if (target) {
     const scoped = {
       workspace_search_jobs: `id IN (${jobs})`, workspace_search_job_chunks: `job_id IN (${jobs})`, workspace_search_job_events: `job_id IN (${jobs})`,
-      workspace_search_runs: `id IN (${runs})`, workspace_search_profiles: `search_run_id IN (${runs})`, workspace_import_drafts: owner,
+      workspace_search_runs: `id IN (${runs})`, workspace_search_profiles: `search_run_id IN (${runs})`,
+      workspace_search_result_chunks: `search_run_id IN (${runs})`, workspace_import_drafts: owner,
       match_results: `${yearScoped ? '' : 'analyzed_by=$1 OR '}profile_id_1 IN (${ids}) OR profile_id_2 IN (${ids})`,
       contamination_analysis: `${yearScoped ? '' : 'analyzed_by=$1 OR '}sample_profile_id IN (${ids})`,
       bayesian_analysis_results: `${yearScoped ? '' : 'created_by=$1 OR '}profile1_id IN (${ids}) OR profile2_id IN (${ids})`,

@@ -752,6 +752,71 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     assert.deepEqual(night.parameters, saved);
   });
 
+  await t.test('Порог поиска включителен для standard и duplicate_v5, настройки одинаковы при ручном и ночном запуске', async () => {
+    const { WorkspaceApprovalService } = require('../src/services/workspace/workspaceApprovalService');
+    const service = new WorkspaceApprovalService(pool);
+    const organization = (await pool.query('INSERT INTO organizations(name) VALUES($1) RETURNING id', ['SYN-threshold-' + randomUUID()])).rows[0].id;
+    for (const [name, role] of [['thresholdAdmin', 'admin'], ['thresholdActor', 'user_analyst']]) {
+      const id = randomUUID();
+      await pool.query("INSERT INTO users(id,username,password_hash,role,organization_id,can_upload_with_task) VALUES($1,$2,'synthetic',$3,$4,true)", [id, 'SYN-' + id, role, organization]);
+      const user = await User.findById(id);
+      const token = auth.generateToken(user);
+      await auth.createSession(id, token, '127.0.0.1', 'workspace-synthetic-api');
+      users[name] = { ...user, token };
+    }
+    const actor = users.thresholdActor;
+    // У пары 14 полных совпадений из 15 сравнимых локусов.
+    const file = createImportWorkbook({
+      profiles: [
+        { objectNumber: 'SYN-A', year: 2026, expertiseType: 'ug', strData: data },
+        { objectNumber: 'SYN-B', year: 2026, expertiseType: 'ug', strData: { ...data, TH01: ['7', '9'] } }
+      ],
+      loci: Object.keys(data), sourceFormat: 'DNA_IMPORT_V2'
+    });
+    const draft = await service.createDraft(actor, [{ originalname: 'SYN-threshold.xlsx', buffer: file }]);
+    const { ids: [reference, candidate] } = await service.commitDraft(actor, draft.id, draft.revision, randomUUID());
+    const weights = { minScore: 10, minPercentage: 75, locusWeights: { TH01: 0.5 } };
+    const path = '/api/workspace/users/' + actor.id + '/search-settings';
+    const setup = await call(path, 'thresholdAdmin', {
+      parameters: { comparisonAlgorithm: 'standard', minMatches: 15, duplicateSettings: { ...weights, minLoci: 16 } }
+    }, 'PATCH');
+    assert.equal(setup.status, 200);
+    const patch = parameters => call('/api/workspace/search-settings', 'thresholdActor', { parameters, useStaffFallback: true }, 'PATCH');
+    const matchedIds = run => run.internal.results.flatMap(group => group.matches.map(match => match.id));
+    for (const [comparisonAlgorithm, boundary] of [['standard', 14], ['duplicate_v5', 15]]) {
+      const standard = comparisonAlgorithm === 'standard';
+      const parametersFor = value => standard
+        ? { comparisonAlgorithm, minMatches: value }
+        : { comparisonAlgorithm, duplicateSettings: { minLoci: value } };
+      for (const invalid of [0, 501, 1.5]) {
+        assert.equal((await patch(parametersFor(invalid))).status, 400, comparisonAlgorithm + ' ' + invalid);
+      }
+      for (const threshold of [boundary, boundary + 1]) {
+        const parameters = parametersFor(threshold);
+        const updated = await patch(parameters);
+        assert.equal(updated.status, 200);
+        const saved = (await updated.json()).parameters;
+        assert.equal(saved.comparisonAlgorithm, comparisonAlgorithm);
+        assert.equal(saved.minMatches, standard ? threshold : 15);
+        assert.deepEqual(saved.duplicateSettings, { ...weights, minLoci: standard ? 16 : threshold });
+        const stream = await call('/api/workspace/full-search/stream', 'thresholdActor', {
+          ids: [reference], parameters: { staffOptions: {} }, useStaffFallback: true
+        }, 'POST', { 'X-Workspace-Search-View': 'matches-v1' });
+        assert.equal(stream.status, 200);
+        const ready = JSON.parse((await stream.text()).trim().split('\n').at(-1));
+        assert.equal(ready.type, 'ready');
+        const view = await call('/api/workspace/searches/' + ready.id + '?view=matches', 'thresholdActor');
+        assert.equal(view.status, 200);
+        const manual = await view.json();
+        const night = await service.fullSearch(actor, [reference], {}, undefined, undefined, { readSavedParameters: true });
+        for (const result of [manual, night]) {
+          assert.deepEqual(result.parameters, saved);
+          assert.deepEqual(matchedIds(result), threshold === boundary ? [candidate] : [], comparisonAlgorithm + ' ' + threshold);
+        }
+      }
+    }
+  });
+
   await t.test('Общий комментарий сохраняется у всех объектов, выгружается в XLSX и доступен в подсказках владельца', async () => {
     const XLSX = require('xlsx');
     const names = ['SYN-COMMENT-1', 'SYN-COMMENT-2', 'SYN-COMMENT-3'];

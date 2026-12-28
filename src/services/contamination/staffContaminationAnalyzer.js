@@ -1,8 +1,6 @@
 const { multisetIntersection } = require("../../utils/alleleComparison");
 const { informativeAlleles, isSpecialAllele } = require("../../utils/alleleTokens");
-const { LociTypeDetector } = require("../../utils/lociTypeDetector");
-const locusDetector = new LociTypeDetector();
-const locusKey = locus => locusDetector.getCanonicalLocusName(locus) || locus;
+const { countUsableStaffLoci, staffLocusKey } = require("../../utils/staffLoci");
 /**
  * Алгоритм выявления контаминации сотрудников через анализ STR-профилей
  * Адаптирован для интеграции с DNA Analysis Web Application
@@ -181,7 +179,7 @@ class StaffContaminationAnalyzer {
                 ? opts.minLociMatch : this.defaultOptions.minLociMatch;
             // *, **, ?, OL и прочие служебные токены не дают данных для сравнения.
             // Особенно важно для v4: один сохранившийся маркер иначе даёт 10/10.
-            if (new Set(allLoci.filter(locus => this.parseAlleles(sampleData[locus]).length > 0).map(locusKey)).size < minimumLoci) return [];
+            if (countUsableStaffLoci(sampleData, opts, allLoci, value => this.parseAlleles(value)) < minimumLoci) return [];
 
             if (!this.quiet) logger.info('Начало анализа контаминации (v4.0 с нормализацией)', {
                 sampleId: sampleProfile.id,
@@ -239,7 +237,7 @@ class StaffContaminationAnalyzer {
                 if (evidence.finalScore >= opts.threshold) {
                     const matchedLoci = new Set((evidence.detailedMatches || [])
                         .filter(detail => this.parseAlleles(detail.explainedAlleles).length > 0)
-                        .map(detail => locusKey(detail.locus)));
+                        .map(detail => staffLocusKey(detail.locus)));
                     // Применяем заданный минимум к реальным совпадениям во всех
                     // версиях. Балл/число заполненных локусов не заменяют критерий.
                     if (matchedLoci.size >= minimumLoci) results.push(evidence);

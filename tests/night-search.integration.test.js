@@ -11,6 +11,8 @@ test('Night search: durable checkpoints, window, fencing, rights, results and gl
   t.after(()=>{global.setInterval=realInterval;});
   const fs=require('fs'),{pool}=require('../src/config/database'),{NightSearchService}=require('../src/services/workspace/nightSearchService'),{WorkspaceApprovalService}=require('../src/services/workspace/workspaceApprovalService');
   await pool.query(fs.readFileSync(require('path').join(__dirname,'../database/migrations/040_night_search.sql'),'utf8'));
+  await pool.query(fs.readFileSync(require('path').join(__dirname,'../database/migrations/046_workspace_search_result_chunks.sql'),'utf8'));
+  await pool.query('INSERT INTO workspace_configuration(id,enabled) VALUES(true,true) ON CONFLICT(id) DO UPDATE SET enabled=true');
   const {setSearchCoordinator}=require('../src/services/profiles/searchWorkerExecutor'),{SearchCpuCoordinator}=require('../src/services/profiles/searchCpuCoordinator');
   setSearchCoordinator(new SearchCpuCoordinator(pool));
   await pool.query('UPDATE workspace_night_policies SET enabled=false'); // This database is guarded as synthetic-only.
@@ -64,6 +66,8 @@ test('Night search: durable checkpoints, window, fencing, rights, results and gl
     const chunk=(await pool.query('SELECT encrypted_result FROM workspace_search_job_chunks WHERE job_id=$1 LIMIT 1',[job.id])).rows[0];assert(chunk);assert.doesNotMatch(chunk.encrypted_result,/"TH01"/);
     await night.control(user,job.id,'resume');job=await night.claim();assert(job);await night.process(job);
     const completed=(await pool.query('SELECT * FROM workspace_search_jobs WHERE id=$1',[job.id])).rows[0];assert.equal(completed.state,'complete');
+    assert((await pool.query('SELECT 1 FROM workspace_search_result_chunks WHERE search_run_id=$1 AND stage=$2 LIMIT 1',[completed.result_run_id,'internal'])).rowCount);
+    assert.equal((await pool.query('SELECT 1 FROM workspace_search_job_chunks WHERE job_id=$1',[job.id])).rowCount,0);
     const result=await service.search(user,completed.result_run_id,{duplicateHistory:true}),expected=JSON.parse(JSON.stringify(await service.fullSearch(user,ids)));
     assert.deepEqual(scientificResult(result.internal.results),scientificResult(expected.internal.results));assert.deepEqual(scientificResult(result.master.results),scientificResult(expected.master.results));assert.deepEqual(result.staff,expected.staff);
     assert.deepEqual(result.colleagues,expected.colleagues);

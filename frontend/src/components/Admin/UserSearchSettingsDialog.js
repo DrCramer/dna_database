@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import SearchThresholdFields from '../Workspace/SearchThresholdFields';
+import { searchThresholds, thresholdError, thresholdPatch } from '../../../../src/utils/workspaceSearchThresholds';
 import WorkspaceStaffSettings from '../Workspace/WorkspaceStaffSettings';
 import { getUserDisplayName } from '../../../../src/utils/userDisplayName';
 
@@ -28,10 +30,7 @@ export default function UserSearchSettingsDialog({ user, onClose, onSaved }) {
     const controller = new AbortController();
     element.showModal();
     request(undefined, controller.signal).then(data => {
-      const values = {
-        ...data,
-        duplicateSettings: { minLoci: 15, minScore: 15, minPercentage: 80, ...data.duplicateSettings }
-      };
+      const values = { ...searchThresholds(data), staffOptions: data.staffOptions };
       setParameters(values);
       setBase(values);
     }).catch(failure => { if (!controller.signal.aborted) setError(failure.message); });
@@ -43,16 +42,9 @@ export default function UserSearchSettingsDialog({ user, onClose, onSaved }) {
     setSaving(true);
     setError('');
     try {
-      const changes = {};
-      for (const key of ['comparisonAlgorithm', 'minMatches']) {
-        if (parameters[key] !== base[key]) changes[key] = parameters[key];
-      }
-      if (parameters.comparisonAlgorithm === 'duplicate_v5') {
-        const thresholds = Object.fromEntries(['minLoci', 'minScore', 'minPercentage']
-          .filter(key => parameters.duplicateSettings[key] !== base.duplicateSettings[key])
-          .map(key => [key, parameters.duplicateSettings[key]]));
-        if (Object.keys(thresholds).length) changes.duplicateSettings = thresholds;
-      }
+      const issue = thresholdError(parameters);
+      if (issue) throw Error(issue);
+      const changes = thresholdPatch(base, parameters);
       if (Object.keys(changes).length) {
         await request(changes);
         onSaved();
@@ -69,13 +61,6 @@ export default function UserSearchSettingsDialog({ user, onClose, onSaved }) {
     const saved = await request({ staffOptions });
     setParameters(current => ({ ...current, staffOptions: saved.staffOptions }));
     onSaved();
-  }
-
-  function updateThreshold(event, key, duplicate = false) {
-    const value = event.target.value === '' ? '' : Number(event.target.value);
-    setParameters(current => duplicate
-      ? { ...current, duplicateSettings: { ...current.duplicateSettings, [key]: value } }
-      : { ...current, [key]: value });
   }
 
   return <>
@@ -97,17 +82,7 @@ export default function UserSearchSettingsDialog({ user, onClose, onSaved }) {
               </select>
             </label>
             <div className="workspace-staff-settings-grid">
-              {parameters.comparisonAlgorithm === 'duplicate_v5'
-                ? <>
-                  <label>Минимум локусов<input className="form-input" type="number" min="1" max="500" required
-                    value={parameters.duplicateSettings.minLoci} onChange={event => updateThreshold(event, 'minLoci', true)} /></label>
-                  <label>Минимальная оценка<input className="form-input" type="number" min="0" step="any" required
-                    value={parameters.duplicateSettings.minScore} onChange={event => updateThreshold(event, 'minScore', true)} /></label>
-                  <label>Минимальный процент<input className="form-input" type="number" min="0" max="100" step="any" required
-                    value={parameters.duplicateSettings.minPercentage} onChange={event => updateThreshold(event, 'minPercentage', true)} /></label>
-                </>
-                : <label>Минимум локусов<input className="form-input" type="number" min="1" max="500" required
-                  value={parameters.minMatches} onChange={event => updateThreshold(event, 'minMatches')} /></label>}
+              <SearchThresholdFields parameters={parameters} onChange={setParameters} />
             </div>
             <button className="btn btn-secondary" type="button" onClick={() => setShowStaff(true)}>Настроить контаминацию сотрудников</button>
           </>}

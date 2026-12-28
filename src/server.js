@@ -400,6 +400,12 @@ async function startServer() {
             if (!rollback.ready) throw new Error('Примените миграцию 044_master_approval_rollback.sql для журнала публикаций.');
             const { rows: [rollbackBatch] } = await pool.query("SELECT to_regprocedure('public.workspace_master_update_revision()') IS NOT NULL AS ready");
             if (!rollbackBatch.ready) throw new Error('Примените миграцию 045_master_rollback_batch_revision.sql для массового отката.');
+            const { rows: [resultChunks] } = await pool.query("SELECT to_regclass('public.workspace_search_result_chunks') IS NOT NULL AS ready");
+            if (!resultChunks.ready) throw new Error('Примените миграцию 046_workspace_search_result_chunks.sql для хранения результатов поиска по частям.');
+            const { pruneAbandonedArchives } = require('./services/workspace/workspaceSearchArchive');
+            const cleanSearchArchives = () => pruneAbandonedArchives(pool).catch(() => logger.error('WORKSPACE_SEARCH_RETENTION_FAILED'));
+            cleanSearchArchives();
+            setInterval(cleanSearchArchives, 3600000).unref();
             const workspaces = new (require('./services/workspace/workspaceService').WorkspaceService)(pool);
             setInterval(() => workspaces.pruneDrafts().catch(() => logger.error('WORKSPACE_DRAFT_RETENTION_FAILED')), 3600000).unref();
         }

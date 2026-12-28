@@ -3,7 +3,7 @@ import UiIcon from '../Common/UiIcon';
 import WorkspaceDuplicateResults, { WorkspaceStaffResults } from './WorkspaceDuplicateResults';
 import WorkspaceColleagueResults from './WorkspaceColleagueResults';
 
-export default function WorkspaceSearchResultTabs({ result, colors, staffActions, onDuplicateExport, exportingDuplicates }) {
+export default function WorkspaceSearchResultTabs({ result, coverage, colors, staffActions, onDuplicateExport, exportingDuplicates }) {
   const id = useId();
   const buttons = useRef([]);
   const results = useRef(null);
@@ -64,6 +64,38 @@ export default function WorkspaceSearchResultTabs({ result, colors, staffActions
   };
 
   const ignoredLoci = result.parameters?.ignoredLoci || [];
+  function renderResults(tab) {
+    const isStaff = tab.id === 'staff';
+    const withData = result.profiles.length - coverage.empty;
+    const checked = isStaff ? coverage.staff : coverage.duplicates;
+    const missing = withData - checked;
+    const check = isStaff ? 'проверки контаминации сотрудников' : 'поиска дубликатов';
+    if (!coverage.unknown && !tab.count && !checked) {
+      return <p className="workspace-no-matches">{withData
+        ? `Недостаточно локусов для ${check}.`
+        : 'У выбранных объектов нет генотипа для сравнения.'}</p>;
+    }
+    return <>
+      {!coverage.unknown && missing > 0 && <div className="workspace-result-actions"><p>
+        Недостаточно локусов для {check} у {missing} из {withData} объектов с генотипом.
+      </p></div>}
+      {(tab.references != null || tab.id === 'staff' && staffCount > 0) && <div className="workspace-result-actions">
+        {tab.references != null && <p>{tab.id === 'colleagues' ? 'Профилей проверено' : 'Эталонов проверено'}: {tab.references.toLocaleString('ru-RU')}</p>}
+        {tab.id === 'staff' && staffCount > 0 && staffActions}
+      </div>}
+      {tab.id === 'staff' ? <WorkspaceStaffResults
+        groups={tab.groups}
+        staffProfiles={result.staffProfiles}
+        ignoredLoci={result.parameters?.staffOptions?.ignoredLoci ?? ignoredLoci}
+        colors={colors}
+      /> : tab.id === 'colleagues' ? <WorkspaceColleagueResults groups={tab.groups} /> : <WorkspaceDuplicateResults
+        groups={tab.groups}
+        ignoredLoci={ignoredLoci}
+        onExport={historyFilter => onDuplicateExport(tab.id, historyFilter)}
+        exporting={exportingDuplicates}
+      />}
+    </>;
+  }
   return <div ref={results}>
     <div className="workspace-result-tabbar">
       <div className="workspace-result-tabs" role="tablist" aria-label="Разделы результатов поиска">
@@ -98,23 +130,7 @@ export default function WorkspaceSearchResultTabs({ result, colors, staffActions
       tabIndex={0}
       hidden={selection.active !== index}
     >
-      {!result.outdated && selection.visited.includes(index) && <>
-        {(tab.references != null || tab.id === 'staff' && staffCount > 0) && <div className="workspace-result-actions">
-          {tab.references != null && <p>{tab.id === 'colleagues' ? 'Профилей проверено' : 'Эталонов проверено'}: {tab.references.toLocaleString('ru-RU')}</p>}
-          {tab.id === 'staff' && staffCount > 0 && staffActions}
-        </div>}
-        {tab.id === 'staff' ? <WorkspaceStaffResults
-          groups={tab.groups}
-          staffProfiles={result.staffProfiles}
-          ignoredLoci={result.parameters?.staffOptions?.ignoredLoci ?? ignoredLoci}
-          colors={colors}
-        /> : tab.id === 'colleagues' ? <WorkspaceColleagueResults groups={tab.groups} /> : <WorkspaceDuplicateResults
-          groups={tab.groups}
-          ignoredLoci={ignoredLoci}
-          onExport={historyFilter => onDuplicateExport(tab.id, historyFilter)}
-          exporting={exportingDuplicates}
-        />}
-      </>}
+      {!result.outdated && selection.visited.includes(index) && renderResults(tab)}
     </div>)}
   </div>;
 }

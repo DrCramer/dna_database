@@ -141,6 +141,7 @@ class NightSearchService {
       this.pool.query("UPDATE workspace_search_jobs SET stage=$3,completed=$4,total=$5,waiting_reason=$6,updated_at=now() WHERE id=$1 AND lease_token=$2 AND state='running'",[job.id,job.lease_token,p.stage,Math.max(0,Math.floor(p.completed||0)),Math.max(0,Math.floor(p.total||0)),p.status==='queued'?'CPU_QUEUE':null]).catch(()=>controller.abort(err('БД недоступна.',503,'DATABASE_UNAVAILABLE')));
     };
     const chunks=async(stage,input,options,runner)=>{
+      const {onPart,...runnerOptions}=options;
       const total=input.referenceProfiles.length,results=[];let comparisons=0,candidateComparisons=0;
       // Private peer data is read afresh for every attempt and never put into job checkpoints.
       const checkpointed=stage!=='colleagues';
@@ -154,14 +155,16 @@ class NightSearchService {
         }
         else {
           const maxWorkers=job.policy.finishPolicy==='finish'&&!windowAt(this.clock(),job.policy).open?1:job.policy.maxWorkers;
-          part=await runner({...input,referenceProfiles:refs},{...options,signal:controller.signal,priority:'background',maxWorkers,minParallelComparisons:0,
+          part=await runner({...input,referenceProfiles:refs},{...runnerOptions,signal:controller.signal,priority:'background',maxWorkers,minParallelComparisons:0,
             onProgress:p=>progress({stage,status:p.status,completed:start+Math.floor(refs.length*(p.total?Math.min(1,p.completed/p.total):0)),total,unit:'objects'})});
           if(checkpointed)await this.searchService.transaction(async c=>{
             await this.guard(job,c,{lock:true,expected});
             await c.query(`INSERT INTO workspace_search_job_chunks(job_id,organization_id,owner_id,manifest,stage,chunk_index,encrypted_result) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(job_id,stage,chunk_index) DO NOTHING`,[job.id,job.organization_id,job.owner_id,manifest,stage,index,seal(part)]);
           });
         }
-        results.push(...part.results);comparisons+=part.comparisons;candidateComparisons+=part.candidateComparisons||0;
+        if(onPart)await onPart(part,0);
+        else results.push(...part.results);
+        comparisons+=part.comparisons;candidateComparisons+=part.candidateComparisons||0;
         progress({stage,status:'running',completed:Math.min(start+refs.length,total),total,unit:'objects'});
       }
       return {results,comparisons,candidateComparisons,mode:'background-checkpointed',workerCount:Math.min(require('../profiles/searchWorkerExecutor').workerLimit(),job.policy.maxWorkers)};
@@ -169,7 +172,7 @@ class NightSearchService {
     try {
       const user=await check();
       await this.searchService.fullSearch(user,[],{},controller.signal,progress,{
-        readSavedParameters:true,allProfiles:true,
+        readSavedParameters:true,allProfiles:true,returnIdOnly:true,
         prepare:async data=>{
           expected=data.run;
           profileCount=data.profiles.length;

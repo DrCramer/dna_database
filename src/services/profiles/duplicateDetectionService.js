@@ -25,6 +25,17 @@ const utils = {
   intersection: setIntersection
 };
 
+function similarityResult(totalScore, maxPossibleScore, comparedLociCount, details) {
+  return {
+    totalScore: parseFloat(totalScore.toFixed(2)),
+    comparedLociCount,
+    // Нулевой максимум означает отсутствие вклада. Не округляем малые положительные веса до нуля.
+    maxPossibleScore: parseFloat(maxPossibleScore.toFixed(2)) || maxPossibleScore,
+    matchPercentage: maxPossibleScore > 0 ? Math.max(0, (totalScore / maxPossibleScore) * 100).toFixed(1) : 0,
+    details
+  };
+}
+
 /**
  * Основная функция расчета скора для поиска дублей
  * @param {Object} profileA - Объект профиля { "vWA": "14,17", ... }
@@ -63,7 +74,7 @@ const calculateDuplicateSimilarity = (profileA, profileB, options = {}) => {
     }
 
     comparedLociCount++;
-    const weight = locusWeights[locus] || 1.0;
+    const weight = locusWeights[locus] ?? 1.0;
     maxPossibleScore += (1.0 * weight); // Максимум, если бы было полное совпадение
 
     let matchScore = 0;
@@ -101,11 +112,12 @@ const calculateDuplicateSimilarity = (profileA, profileB, options = {}) => {
     }
 
     // Применяем вес локуса
-    totalScore += (matchScore * weight);
+    const weightedScore = weight === 0 ? 0 : matchScore * weight;
+    totalScore += weightedScore;
 
     details[locus] = {
       score: matchScore,
-      weightedScore: matchScore * weight,
+      weightedScore,
       status: status, // match, contamination, dropout, partial, mismatch, no_call
       valA: valA,
       valB: valB,
@@ -114,14 +126,7 @@ const calculateDuplicateSimilarity = (profileA, profileB, options = {}) => {
     };
   }
 
-  return {
-    totalScore: parseFloat(totalScore.toFixed(2)),
-    comparedLociCount,
-    maxPossibleScore: parseFloat(maxPossibleScore.toFixed(2)),
-    // Нормализованный % сходства (с учетом весов)
-    matchPercentage: comparedLociCount > 0 ? Math.max(0, (totalScore / maxPossibleScore) * 100).toFixed(1) : 0,
-    details
-  };
+  return similarityResult(totalScore, maxPossibleScore, comparedLociCount, details);
 };
 
 /**
@@ -137,7 +142,8 @@ const isDuplicate = (result, thresholds = {}) => {
   } = thresholds;
 
   return (
-    result.comparedLociCount > 0 && result.totalScore >= minScore &&
+    result.comparedLociCount > 0 && result.maxPossibleScore > 0 &&
+    result.totalScore >= minScore &&
     parseFloat(result.matchPercentage) >= minPercentage &&
     result.comparedLociCount >= minLoci
   );
@@ -304,7 +310,7 @@ const calculateDuplicateSimilarityOptimized = (profileA, profileB, options = {})
     }
 
     comparedLociCount++;
-    const weight = locusWeights[locus] || 1.0;
+    const weight = locusWeights[locus] ?? 1.0;
     maxPossibleScore += weight;
 
     // Сравниваем локусы (массивы)
@@ -313,7 +319,7 @@ const calculateDuplicateSimilarityOptimized = (profileA, profileB, options = {})
       : compareLocusArrays(locusA, locusB);
 
     // Применяем вес локуса
-    const weightedScore = result.score * weight;
+    const weightedScore = weight === 0 ? 0 : result.score * weight;
     totalScore += weightedScore;
 
     if (options.includeDetails !== false) details[locus] = {
@@ -343,31 +349,13 @@ const calculateDuplicateSimilarityOptimized = (profileA, profileB, options = {})
     }
   }
 
-  return {
-    totalScore: parseFloat(totalScore.toFixed(2)),
-    comparedLociCount,
-    maxPossibleScore: parseFloat(maxPossibleScore.toFixed(2)),
-    matchPercentage: comparedLociCount > 0 ? Math.max(0, (totalScore / maxPossibleScore) * 100).toFixed(1) : 0,
-    details,
-    earlyExit: false
-  };
+  const result = similarityResult(totalScore, maxPossibleScore, comparedLociCount, details);
+  result.earlyExit = false;
+  return result;
 };
 
-/**
- * Проверка, является ли профиль дубликатом
- * @param {Object} result - Результат calculateDuplicateSimilarityOptimized
- * @param {Object} thresholds - Пороги { minScore, minPercentage, minLoci }
- */
-const isDuplicateOptimized = (result, thresholds = {}) => {
-  const {
-    minScore = 15,
-    minPercentage = 80,
-    minLoci = 15
-  } = thresholds;
-
-  // Все три минимума из настроек обязательны, как в неоптимизированном пути.
-  return result.comparedLociCount > 0 && result.totalScore >= minScore && parseFloat(result.matchPercentage) >= minPercentage && result.comparedLociCount >= minLoci;
-};
+// Пороги одинаковы для обычного расчёта и расчёта с ранним выходом.
+const isDuplicateOptimized = isDuplicate;
 
 // Кэш живёт только в пределах одного поиска/worker. Разбор аллелей — O(N·L),
 // вместо повторного разбора при каждом из O(N²·L) сравнений.
