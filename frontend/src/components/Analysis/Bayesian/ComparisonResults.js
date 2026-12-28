@@ -6,6 +6,7 @@ import { formatDateRu } from '../../../../../src/utils/dateFormatter';
  * Requirements: 9.3 - Detailed comparison tables by locus
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useState, useCallback } from 'react';
 
 const ComparisonResults = ({ results, onShowHelp }) => {
@@ -132,7 +133,7 @@ const ComparisonResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('match-statistics')}
                             title="Справка по статистике"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -179,7 +180,7 @@ const ComparisonResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('likelihood-ratio')}
                             title="Справка по LR"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -330,7 +331,7 @@ const ComparisonResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('database-search')}
                             title="Справка по поиску в БД"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="search-results-list">

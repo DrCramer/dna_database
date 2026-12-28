@@ -5,11 +5,23 @@
  * Requirements: 9.1 - Contextual help for each function
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import UiIcon from '../../Common/UiIcon';
 
 const HelpSystem = ({ topic = 'main', onClose }) => {
     const [currentTopic, setCurrentTopic] = useState(topic);
     const [searchTerm, setSearchTerm] = useState('');
+
+    const dialogRef = useRef(null);
+    const articleRef = useRef(null);
+    useEffect(() => {
+        const dialog = dialogRef.current;
+        dialog.showModal();
+        return () => dialog.close();
+    }, []);
+    useEffect(() => {
+        articleRef.current.scrollTop = 0;
+    }, [currentTopic]);
 
     // Help content database
     const helpContent = {
@@ -26,7 +38,7 @@ const HelpSystem = ({ topic = 'main', onClose }) => {
                 </ul>
 
                 <h4>Навигация:</h4>
-                <p>Используйте вкладки в верхней части для переключения между разделами. Кнопки справки (❓) доступны в каждом разделе для получения контекстной помощи.</p>
+                <p>Используйте вкладки в верхней части для переключения между разделами. Кнопка «Справка по режиму» открывает подсказки для выбранного раздела.</p>
             `
         },
         'quality-control': {
@@ -333,74 +345,52 @@ const HelpSystem = ({ topic = 'main', onClose }) => {
     const filteredTopics = getFilteredTopics();
 
     return (
-        <div className="help-system-overlay modal-overlay">
-            <div className="help-system modal-content modal-xl">
-                <div className="help-header modal-header">
-                    <h2>Справочная система</h2>
-                    <button className="close-button" onClick={onClose} aria-label="Закрыть">✕</button>
-                </div>
+        <dialog ref={dialogRef} className="help-system modal-content modal-xl" aria-labelledby="bayesian-help-title" onCancel={onClose}>
+            <div className="help-header modal-header">
+                <h2 id="bayesian-help-title">Байесовский анализ</h2>
+                <button className="close-button" onClick={onClose} aria-label="Закрыть"><UiIcon name="close" /></button>
+            </div>
 
-                <div className="help-content">
-                    <div className="help-sidebar">
-                        <div className="search-section">
-                            <input
-                                type="text"
-                                placeholder="Поиск по справке..."
-                                value={searchTerm}
-                                onChange={handleSearch}
-                                className="search-input form-input"
-                            />
-                        </div>
-
-                        <div className="topics-list">
-                            <h3>Разделы справки</h3>
-                            {filteredTopics.map(topicKey => (
-                                <button
-                                    key={topicKey}
-                                    className={`topic-button btn btn-secondary ${currentTopic === topicKey ? 'active' : ''}`}
-                                    onClick={() => handleTopicChange(topicKey)}
-                                >
-                                    {helpContent[topicKey].title}
-                                </button>
-                            ))}
-                        </div>
+            <div className="help-content">
+                <div className="help-sidebar">
+                    <div className="search-section">
+                        <input
+                            type="text"
+                            aria-label="Поиск по справке"
+                            placeholder="Поиск по справке"
+                            value={searchTerm}
+                            onChange={handleSearch}
+                            className="search-input form-input"
+                        />
                     </div>
 
-                    <div className="help-main">
-                        <div className="help-article">
-                            <h1>{currentContent.title}</h1>
-                            <div
-                                className="help-text"
-                                dangerouslySetInnerHTML={{ __html: currentContent.content }}
-                            />
-                        </div>
+                    <div className="topics-list">
+                        <h3>Разделы справки</h3>
+                        {!filteredTopics.length && <p className="dropdown-empty">Разделы не найдены</p>}
+                        {filteredTopics.map(topicKey => (
+                            <button
+                                key={topicKey}
+                                aria-pressed={currentTopic === topicKey}
+                                className={`topic-button btn btn-secondary ${currentTopic === topicKey ? 'active' : ''}`}
+                                onClick={() => handleTopicChange(topicKey)}
+                            >
+                                {helpContent[topicKey].title}
+                            </button>
+                        ))}
                     </div>
                 </div>
 
-                <div className="help-footer modal-footer">
-                    <div className="help-navigation">
-                        <button
-                            className="nav-button btn btn-secondary"
-                            onClick={() => handleTopicChange('main')}
-                        >
-                            🏠 Главная
-                        </button>
-                        <button
-                            className="nav-button btn btn-secondary"
-                            onClick={() => handleTopicChange('quality-control')}
-                        >
-                            🔍 Контроль качества
-                        </button>
-                        <button
-                            className="nav-button btn btn-secondary"
-                            onClick={() => handleTopicChange('genotype-comparison')}
-                        >
-                            📊 Сравнение генотипов
-                        </button>
+                <div className="help-main" ref={articleRef} tabIndex={0}>
+                    <div className="help-article">
+                        <h1>{currentContent.title}</h1>
+                        <div
+                            className="help-text"
+                            dangerouslySetInnerHTML={{ __html: currentContent.content }}
+                        />
                     </div>
                 </div>
             </div>
-        </div>
+        </dialog>
     );
 };
 

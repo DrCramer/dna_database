@@ -1,20 +1,20 @@
-import React, { useState } from 'react';
+import React from 'react';
+import UiIcon from '../Common/UiIcon';
 
 /**
  * Кнопка деактивации профиля (стиль как у ThemeSwitcher)
  */
 export const DeactivateButton = ({ profile, onToggle, disabled }) => {
-  const [loading, setLoading] = useState(false);
-  const isActive = profile.is_active !== false; // По умолчанию активен
+  const isActive = profile?.is_active !== false;
+  const label = isActive ? 'Деактивировать профиль' : 'Активировать профиль';
 
-  const handleClick = async (e) => {
+  const handleClick = (e) => {
     e.stopPropagation(); // Не выбирать строку при клике
 
-    if (loading || disabled) return;
+    if (disabled) return;
 
     // Проверка наличия ID профиля
     if (!profile || !profile.id) {
-      console.error('Profile ID is missing:', profile);
       alert('Ошибка: ID профиля не найден. Возможно, это временный профиль из результатов поиска.');
       return;
     }
@@ -27,18 +27,14 @@ export const DeactivateButton = ({ profile, onToggle, disabled }) => {
 
   return (
     <button
-      className={`profile-action-btn btn btn-secondary btn-analysis-icon deactivate-btn ${!isActive ? 'inactive' : ''} ${loading ? 'loading' : ''}`}
+      type="button"
+      className={`profile-action-btn btn btn-secondary btn-analysis-icon deactivate-btn${isActive ? '' : ' inactive'}`}
       onClick={handleClick}
-      disabled={loading || disabled}
-      title={isActive ? 'Деактивировать профиль' : 'Активировать профиль'}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
     >
-      {loading ? (
-        <span className="spinner">⏳</span>
-      ) : isActive ? (
-        <span className="icon">🚫</span>
-      ) : (
-        <span className="icon">✓</span>
-      )}
+      <UiIcon name={isActive ? 'block' : 'check'} />
     </button>
   );
 };
@@ -47,7 +43,8 @@ export const DeactivateButton = ({ profile, onToggle, disabled }) => {
  * Иконка комментария
  */
 export const CommentIcon = ({ profile, onClick, disabled }) => {
-  const hasComment = !!profile.expert_comment;
+  const hasComment = !!profile?.expert_comment;
+  const label = hasComment ? 'Редактировать комментарий' : 'Добавить комментарий';
 
   const handleClick = (e) => {
     e.stopPropagation(); // Не выбирать строку при клике
@@ -58,13 +55,14 @@ export const CommentIcon = ({ profile, onClick, disabled }) => {
 
   return (
     <button
+      type="button"
       className={`profile-action-btn btn btn-secondary btn-analysis-icon comment-btn ${hasComment ? 'has-comment' : ''}`}
       onClick={handleClick}
       disabled={disabled}
-      title={hasComment ? 'Редактировать комментарий' : 'Добавить комментарий'}
+      title={label}
+      aria-label={label}
     >
-      <span className="icon">💬</span>
-      {hasComment && <span className="badge">✓</span>}
+      <UiIcon name={hasComment ? 'commentFilled' : 'comment'} />
     </button>
   );
 };

@@ -6,6 +6,7 @@ import { formatDateOnlyRu, formatDateRu } from '../../../../../src/utils/dateFor
  * Requirements: 10.1, 10.2, 10.4 - PDF and Excel report generation for comparisons
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useState, useCallback } from 'react';
 
 const ComparisonReports = ({ results, comparisonHistory, onShowHelp }) => {
@@ -181,7 +182,7 @@ const ComparisonReports = ({ results, comparisonHistory, onShowHelp }) => {
                     onClick={() => onShowHelp('comparison-reports')}
                     title="Справка по отчетам сравнения"
                 >
-                    ❓
+                    <UiIcon name="help" />
                 </button>
             </div>
 

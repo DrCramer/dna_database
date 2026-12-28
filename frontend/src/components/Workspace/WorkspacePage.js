@@ -1,3 +1,5 @@
+import PageHeader from '../Layout/PageHeader';
+import UiIcon from '../Common/UiIcon';
 import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import { preparedImportMatches } from '../../../../src/utils/preparedImportScope';
 import { canTransferStaffName, transferStaffName } from '../../../../src/utils/staffImportMapping';
@@ -47,28 +49,13 @@ function savedStaffOptions() {
   try { return staffSearchOptions(JSON.parse(localStorage.getItem('genotypeAnalysisSettings') || '{}')); }
   catch { return staffSearchOptions(); }
 }
-function WorkspaceIcon({
-  name
-}) {
-  const paths = {
-    upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5',
-    download: 'M12 3v13m-5-5 5 5 5-5M4 17v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
-    file: 'M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8l-6-6Zm0 0v6h6M8 13h8m-8 4h5',
-    search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
-    grid: 'M3 3h7v7H3V3Zm11 0h7v7h-7V3ZM3 14h7v7H3v-7Zm11 0h7v7h-7v-7Z',
-    check: 'm5 12 4 4L19 6',
-    close: 'm6 6 12 12M6 18 18 6',
-    edit: 'm16 3 5 5-13 13H3v-5L16 3Zm-3 3 5 5',
-    shield: 'm12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6l9-4Zm-4 10 3 3 5-6',
-    settings: 'M4 5h16M4 12h16M4 19h16M8 2v6m8 1v6m-7 1v6',
-    chevron: 'm6 9 6 6 6-6',
-    left: 'm15 5-7 7 7 7',
-    right: 'm9 5 7 7-7 7',
-    delete: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7',
-    open: 'M14 3h7v7m0-7L10 14M10 3H4a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-6',
-    alert: 'm12 3 10 18H2L12 3Zm0 5v6m0 3v1'
-  };
-  return <svg className="workspace-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name] || paths.grid} /></svg>;
+function checkDraft(draft) {
+  if (!draft?.id || !Array.isArray(draft.rows)) {
+    throw new Error('Не удалось получить строки черновика. Обновите страницу или выберите файл повторно.');
+  }
+}
+function WorkspaceIcon({ name }) {
+  return <UiIcon name={name} className="workspace-icon" />;
 }
 export default function WorkspacePage({
   mode = 'profiles',
@@ -178,7 +165,12 @@ export default function WorkspacePage({
     lastPrepared = useRef(null);
   useEffect(() => {
     const close = event => {
-      if (actionsMenu.current && (event.key === 'Escape' || event.type === 'mousedown' && !actionsMenu.current.contains(event.target))) actionsMenu.current.open = false;
+      const menu = actionsMenu.current;
+      if (!menu?.open) return;
+      if (event.key === 'Escape') {
+        menu.open = false;
+        if (menu.contains(event.target)) menu.querySelector('summary')?.focus();
+      } else if (event.type === 'mousedown' && !menu.contains(event.target)) menu.open = false;
     };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', close);
@@ -249,6 +241,9 @@ export default function WorkspacePage({
     setPage(0);
   }
   function applyProfiles(data) {
+    if (!data?.workspace || !Array.isArray(data.profiles)) {
+      throw new Error('Не удалось прочитать список профилей. Повторите загрузку.');
+    }
     setWorkspace({ canApproveMaster: data.canApproveMaster, canSubmitMaster: data.canSubmitMaster, canManageStaff: data.canManageStaff });
     setMinMatches(data.workspace.analysis_parameters?.minMatches ?? 15);
     setAlgorithm(data.workspace.analysis_parameters?.comparisonAlgorithm || 'standard');
@@ -284,10 +279,11 @@ export default function WorkspacePage({
       const id = localStorage.getItem(storageKey);
       if (id) api('/import-drafts/' + id, undefined, 'GET', false, controller.signal).then(d => {
         if (alive && !controller.signal.aborted) {
-          if (d.committedAt) {
+          if (d?.committedAt) {
             forgetLocalDraft(id);
             return;
           }
+          checkDraft(d);
           setDraft(d);
           setRows(d.rows);
           initial.current = d.rows;
@@ -356,13 +352,13 @@ export default function WorkspacePage({
     countEmpty = rs => rs.filter(row => !Object.values(row.strData || {}).some(a => a.length)).length;
   const loci = useMemo(() => isImport ? [] : orderNormalizedLoci(getAnalysisLoci(rows)), [isImport, rows]);
   function sortHeader(field, label, className) {
-    return <th className={className} aria-sort={!previewOnly && sort.field === field ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><button type="button" className="workspace-sort" disabled={previewOnly} onClick={() => {
+    return <th className={className} scope="col" aria-sort={!previewOnly && sort.field === field ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><button type="button" className="workspace-sort" disabled={previewOnly} onClick={() => {
         setSort(current => ({
           field,
           direction: current.field === field ? -current.direction : 1
         }));
         setPage(0);
-      }}>{label}{!previewOnly && sort.field === field ? sort.direction === 1 ? ' ↑' : ' ↓' : ''}</button></th>;
+      }}>{label}{!previewOnly && sort.field === field && <WorkspaceIcon name="chevron" />}</button></th>;
   }
   function change(row, key, value) {
     setRows(old => old.map(item => id(item) === id(row) ? {
@@ -410,6 +406,7 @@ export default function WorkspacePage({
       files.forEach(file => form.append('files', file));
       const d = await api('/import-drafts', form, 'POST', false, controller.signal);
       if (controller.signal.aborted || importController.current !== controller || workspaceScope.current !== requestScope) return;
+      checkDraft(d);
       setDraft(d);
       setRows(d.rows);
       initial.current = d.rows;
@@ -522,6 +519,7 @@ export default function WorkspacePage({
       revision: current.revision,
       rows: patches
     }, 'PATCH').then(next => {
+      checkDraft(next);
       initial.current = next.rows;
       draftRef.current = next;
       setDraft(next);
@@ -780,21 +778,22 @@ export default function WorkspacePage({
   const stateBadge = row => <div><span className="workspace-badge" data-state={row.state || 'NOT_CHECKED'}>{row.expertiseType === 'staff' && row.state === 'PUBLISHED' ? 'В эталонах сотрудников' : states[row.state] || 'Не проверен'}</span>{row.approvalId && <button className="workspace-object-link master-approval-history-link" onClick={() => setApprovalWindow({mode:'history',requestId:row.approvalId})}>Решение и история</button>}{row.decisionComment && <small className="master-approval-decision-note">{row.decisionComment}</small>}</div>;
   const objectNumber = row => row.expertiseType === 'staff' ? 'Регистрационный номер (необязательно)' : row.expertiseType === 'chs' ? 'Номер объекта ЧС' : `№ экспертизы ${extractExpertiseNumber(row.objectNumber) || '—'}`;
   return <div className={`workspace-page ${isImport ? 'workspace-import-page' : 'workspace-profiles-page'}`} aria-label={isImport ? undefined : 'Мои генотипы'} aria-busy={busy && !deleteProgress || loadingProfiles && !previewOnly}>
-    {isImport ? <header className="workspace-heading">
-      <div><span className="workspace-eyebrow">Личная рабочая область</span><h1>Загрузка в личный массив</h1>{!rows.length && <p>Добавьте файлы, выберите объекты и подтвердите загрузку.</p>}</div>
-      <a className="btn btn-secondary" href="/analysis"><WorkspaceIcon name="grid" />Мои генотипы</a>
-    </header> : <div className="workspace-compact-toolbar">
+    {isImport ? <PageHeader
+      title="Загрузка профилей"
+      description={!rows.length && 'Добавьте файлы, проверьте объекты и загрузите их в личный массив.'}
+      actions={<a className="btn btn-secondary" href="/analysis"><WorkspaceIcon name="grid" />Мои генотипы</a>}
+    /> : <div className="workspace-compact-toolbar">
+      <h1 className="workspace-sr-only">Мои генотипы</h1>
       <div className="workspace-view-switch" role="group" aria-label="Представление личного массива">
-        <button className="btn btn-secondary" aria-pressed={!showingResults} onClick={() => setActiveView('profiles')}><WorkspaceIcon name="grid" />Профили<span className="workspace-count-pill">{profilesReady ? rows.length : '…'}</span></button>
+        <button className="btn btn-secondary" aria-pressed={!showingResults} onClick={() => setActiveView('profiles')}><WorkspaceIcon name="grid" />Профили<span className="workspace-count-pill">{profilesReady ? rows.length.toLocaleString('ru-RU') : '…'}</span></button>
         <button className="btn btn-secondary" ref={resultViewButton} disabled={!result} aria-pressed={showingResults} onClick={() => setActiveView('results')}><WorkspaceIcon name="search" />Результаты поиска</button>
-        <span className="workspace-ready-count">{loadingProfiles ? 'Загружаем профили…' : profilesReady ? `Готовы к публикации: ${readyCount}` : ''}</span>
+        <span className="workspace-ready-count">{loadingProfiles ? 'Загружаем профили…' : profilesReady ? `Готовы к публикации: ${readyCount.toLocaleString('ru-RU')}` : ''}</span>
       </div>
       <div className="master-approval-header-actions"><button className="btn btn-secondary" onClick={() => setApprovalWindow({mode:'own-history'})}>Мои заявки</button>{workspace?.canApproveMaster && <button className="btn btn-secondary" onClick={() => setApprovalWindow({mode:'queue'})}>На подтверждении</button>}{canRollbackMasterApproval(user) && <button type="button" className="btn btn-secondary" onClick={() => setApprovalWindow({ mode: 'publications' })}>Публикации мастер-массива</button>}<a className="btn btn-primary" href="/upload"><WorkspaceIcon name="upload" />Загрузить файлы</a></div>
     </div>}
 
-    {isImport && !rows.length && <ol className="workspace-steps" aria-label="Этапы загрузки">{['Выбор файлов', 'Подготовка объектов', 'Загрузка в массив'].map((label, index) => <li key={label} aria-current={(rows.length ? index === 1 : index === 0) ? 'step' : undefined} data-complete={!!rows.length && index === 0}><span>{rows.length && index === 0 ? <WorkspaceIcon name="check" /> : index + 1}</span>{label}</li>)}</ol>}
     {error && <div className="workspace-message workspace-message-error" role="alert"><WorkspaceIcon name="alert" /><div>{error}</div>{!isImport && !profilesReady && <button className="btn btn-secondary btn-sm" onClick={() => setLoadAttempt(n => n + 1)}>Повторить загрузку данных</button>}{!!retryFiles.current.length && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => upload(retryFiles.current)}>Повторить загрузку</button>}</div>}
-    {notice && <div className="workspace-message workspace-message-success" role="status"><WorkspaceIcon name="check" /><span>{notice}</span>{isImport && !rows.length && <a href="/analysis">Открыть личный массив →</a>}</div>}
+    {notice && <div className="workspace-message workspace-message-success" role="status"><WorkspaceIcon name="check" /><span>{notice}</span>{isImport && !rows.length && <a href="/analysis">Открыть личный массив</a>}</div>}
     {!isImport && <div className={deleteProgress ? 'workspace-delete-status workspace-message' : 'workspace-delete-status'} role="status">
       {deleteProgress && <><span className="workspace-loading-spinner" aria-hidden="true" /><div>
         <strong>{deleteProgress.refreshing ? 'Обновляем таблицу…' : 'Удаляем выбранные объекты…'}</strong>
@@ -824,14 +823,14 @@ export default function WorkspacePage({
         e.target.value = '';
       }} />
       <span className="workspace-drop-icon"><WorkspaceIcon name={rows.length ? 'file' : 'upload'} /></span>
-      <div className="workspace-drop-copy"><h2>{rows.length ? `Файлов в черновике: ${sourceFiles.length || 1}` : 'Перетащите файлы сюда'}</h2><p>{rows.length ? sourceFiles.join(' · ') : 'Excel, GeneMapper TXT и NGS ASTR+ · до 100 файлов'}</p>{!rows.length && <span className="workspace-drop-hint">Или выберите их на компьютере. Задача и отделение не нужны.</span>}</div>
+      <div className="workspace-drop-copy"><h2>{rows.length ? `Файлов в черновике: ${sourceFiles.length || 1}` : 'Перетащите файлы сюда'}</h2><p>{rows.length ? sourceFiles.join(' · ') : 'Excel, GeneMapper TXT и NGS ASTR+ · до 100 файлов'}</p></div>
       <div className="workspace-drop-actions">
         <div className="workspace-drop-buttons">
           <button className="btn btn-primary" disabled={busy || !canUpload} onClick={() => input.current.click()}>{busy ? 'Обработка файлов…' : rows.length ? 'Заменить файлы' : 'Выбрать файлы'}</button>
           {draft && canUpload && <button type="button" className="btn btn-secondary" disabled={busy} onClick={discardDraft}><WorkspaceIcon name="delete" />Очистить черновик</button>}
           <a className="btn btn-secondary" href="/api/workspace/import-examples.zip" download="dna-import-examples.zip"><WorkspaceIcon name="download" />Скачать примеры файлов</a>
         </div>
-        <a href="/excel-converter">Открыть конвертер <span aria-hidden="true">↗</span></a>
+        <a href="/excel-converter">Открыть конвертер</a>
       </div>
     </section>}
 
@@ -846,25 +845,27 @@ export default function WorkspacePage({
         {previewOnly ? <div className="workspace-data-heading" role="status">
           <div><h2>Рабочие профили</h2><p>{loadingProfiles ? 'Загружаем остальные объекты…' : 'Показаны только первые объекты.'}</p></div>
         </div> : <div className="workspace-profile-controls">
-        <div className="workspace-data-heading"><div><h2>{isImport ? 'Объекты из файлов' : 'Рабочие профили'}</h2>{isImport && <p>Укажите год и тип. Для ЧС обязателен ростовский номер из Excel; ФИО заполняется только для сотрудников.</p>}</div>{!isImport && !!dirtyCount && <span className="workspace-badge" data-state="STALE">Есть изменения: {dirtyCount}</span>}</div>
+        {isImport && <div className="workspace-data-heading"><div><h2>Объекты из файлов</h2>
+          <p>Укажите год и тип. Для ЧС нужен ростовский номер из Excel. ФИО заполняется только для сотрудников.</p>
+        </div></div>}
         <div className="workspace-filter-bar">
-          <label className="workspace-search"><WorkspaceIcon name="search" /><input className="form-input" aria-label="Поиск объектов" value={query} onChange={e => {
+          <div className="workspace-search"><WorkspaceIcon name="search" /><input className="form-input" aria-label="Поиск объектов" value={query} onChange={e => {
               setQuery(e.target.value);
               setPage(0);
-            }} placeholder="Найти по номеру, году или комментарию" />{query && <button className="workspace-icon-button" aria-label="Очистить поиск" onClick={() => {
+            }} placeholder="Номер, год или комментарий" />{query && <button className="workspace-icon-button" aria-label="Очистить поиск" onClick={() => {
               setQuery('');
               setPage(0);
-            }}><WorkspaceIcon name="close" /></button>}</label>
+            }}><WorkspaceIcon name="close" /></button>}</div>
           <select className="form-select workspace-filter" aria-label="Показать объекты" value={viewFilter} onChange={e => {
             setViewFilter(e.target.value);
             setIssueGroup(null);
             setPage(0);
           }}><option value="all">Все объекты</option><option value="selected">Только выбранные</option><option value="empty">Без генотипа</option>{isImport ? <option value="issues">Требуют внимания</option> : <><option value="ready">Готовы к публикации</option><option value="stale">Нужен повторный поиск</option></>}</select>
           <span className="workspace-filter-count">Найдено: {visible.length.toLocaleString('ru-RU')}</span>
-          <button className="btn btn-ghost btn-sm" disabled={busy || !canEdit} onClick={() => chooseAll(true)}>Выбрать весь текущий фильтр</button>
-          {!!included.length && <button className="btn btn-ghost btn-sm" disabled={busy || !canEdit} onClick={() => chooseAll(false)}>Снять выбор в фильтре</button>}
+          <button className="btn btn-ghost btn-sm" disabled={busy || !canEdit} onClick={() => chooseAll(true)}>Выбрать все найденные</button>
+          {!!included.length && <button className="btn btn-ghost btn-sm" disabled={busy || !canEdit} onClick={() => chooseAll(false)}>Снять выбор с найденных</button>}
         </div>
-        <div className="workspace-tools-row"><details className="workspace-bulk" open={isImport ? true : undefined}><summary><WorkspaceIcon name="edit" /><span>Год, тип и комментарий для нескольких объектов</span><WorkspaceIcon name="chevron" /></summary>
+        <div className="workspace-tools-row"><details className="workspace-bulk" open={isImport ? true : undefined}><summary><WorkspaceIcon name="edit" /><span>Массовое заполнение</span><WorkspaceIcon name="chevron" /></summary>
           <section className="workspace-toolbar" aria-label="Массовое заполнение">
             <label>Применить к<select className="form-select" value={bulkScope} disabled={busy || !canEdit} onChange={e => setBulkScope(e.target.value)}><option value="selected">Выбранным объектам</option><option value="all">Всем объектам</option><option value="empty">Незаполненным полям</option>{isImport && <option value="expertise">Объектам одной экспертизы</option>}</select></label>
             {bulkByExpertise && <label>Номер экспертизы<input className="form-input" type="text" maxLength={100} list={expertiseListId} placeholder="Например, 431"
@@ -923,7 +924,7 @@ export default function WorkspacePage({
                       e.target.checked ? next.add(row.id) : next.delete(row.id);
                       return next;
                     })} /></td>
-                <td className="workspace-object-column">{editable ? <input aria-label="Номер объекта" aria-invalid={issues.some(issue => ['OBJECT_NUMBER', 'REGISTRATION', 'REGISTRATION_CONFLICT'].includes(issue.code))} className="form-input" value={row.objectNumber} placeholder={row.expertiseType === 'staff' ? 'Необязательно' : ''} disabled={busy || !canEdit} onChange={e => change(row, 'objectNumber', e.target.value)} /> : <button className="workspace-object-link" title={row.objectNumber || row.fullName} disabled={previewOnly} onClick={() => editGenotype(row)}>{row.objectNumber || 'Без номера'}</button>}<small title={objectNumber(row)}>{objectNumber(row)}</small></td>
+                <td className="workspace-object-column">{editable ? <input aria-label="Номер объекта" aria-invalid={issues.some(issue => ['OBJECT_NUMBER', 'REGISTRATION', 'REGISTRATION_CONFLICT'].includes(issue.code))} className="form-input" value={row.objectNumber} placeholder={row.expertiseType === 'staff' ? 'Необязательно' : ''} disabled={busy || !canEdit} onChange={e => change(row, 'objectNumber', e.target.value)} /> : <button className="workspace-object-link" title={[row.objectNumber || row.fullName, objectNumber(row)].filter(Boolean).join(' · ')} disabled={previewOnly} onClick={() => editGenotype(row)}>{row.objectNumber || 'Без номера'}</button>}{editable && <small title={objectNumber(row)}>{objectNumber(row)}</small>}</td>
                 {showAssignedNumber && <td className="workspace-assigned-column" data-invalid={issues.some(issue => String(issue.code || '').startsWith('ASSIGNED_NUMBER'))}><span title={row.expertiseType === 'chs' || !row.expertiseType ? row.assignedNumber || 'Загрузите Excel с присвоенным номером' : ''}>{row.expertiseType === 'chs' || !row.expertiseType ? row.assignedNumber || '—' : '—'}</span></td>}
                 <td className="workspace-year-column">{editable ? <input aria-label="Год объекта" aria-invalid={issues.some(issue => issue.code === 'YEAR')} className="form-input" type="number" min="1900" max="2100" value={row.year ?? ''} disabled={busy || !canEdit} onChange={e => change(row, 'year', e.target.value === '' ? null : Number(e.target.value))} /> : row.year || '—'}</td>
                 <td className="workspace-type-column">{editable ? <select aria-label="Тип объекта" aria-invalid={issues.some(issue => issue.code === 'TYPE')} className="form-select" value={row.expertiseType || ''} disabled={busy || !canEdit} onChange={e => change(row, 'expertiseType', e.target.value || null)}><option value="">Выберите тип</option>{Object.entries(types).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select> : <span className="workspace-type" data-type={row.expertiseType}>{types[row.expertiseType] || 'Не указан'}</span>}</td>
@@ -939,7 +940,7 @@ export default function WorkspacePage({
                   </div>}
                 </> : stateBadge(row)}</td>
                 {!isImport && loci.map(locus => <td className="workspace-alleles" key={locus}>{(row.strData[locus] || []).join(',') || <span className="workspace-muted">—</span>}</td>)}
-                <td className="workspace-row-actions"><div>{!isImport && canEdit && <button className="workspace-icon-button" aria-label={`Редактировать ${row.objectNumber || row.fullName}`} title="Редактировать метаданные" disabled={busy} onClick={() => setEditingId(editingId === row.id ? null : row.id)}><WorkspaceIcon name={editingId === row.id ? 'check' : 'edit'} /></button>}<button className="workspace-icon-button" aria-label={`Открыть генотип ${row.objectNumber || row.fullName}`} title="Генотип и источник" disabled={previewOnly} onClick={() => editGenotype(row)}><WorkspaceIcon name="open" /></button></div></td>
+                <td className="workspace-row-actions"><div>{!isImport && canEdit && <button className="workspace-icon-button" aria-label={`${editingId === row.id ? 'Завершить редактирование' : 'Редактировать'} ${row.objectNumber || row.fullName}`} title={editingId === row.id ? 'Завершить редактирование' : 'Редактировать метаданные'} disabled={busy} onClick={() => setEditingId(editingId === row.id ? null : row.id)}><WorkspaceIcon name={editingId === row.id ? 'check' : 'edit'} /></button>}<button className="workspace-icon-button" aria-label={`Открыть генотип ${row.objectNumber || row.fullName}`} title="Генотип и источник" disabled={previewOnly} onClick={() => editGenotype(row)}><WorkspaceIcon name="open" /></button></div></td>
               </tr>;
               })}</tbody>
           </table>
@@ -953,7 +954,7 @@ export default function WorkspacePage({
       </section>
 
       {!previewOnly && <div className="workspace-command-bar">
-        <div className="workspace-selection"><span className="workspace-selection-number">{included.length}</span><div><strong>объектов выбрано</strong><small>{isImport ? `Пустых: ${countEmpty(included)} · требуют внимания: ${errorCount}` : dirtyCount ? `Несохранённых изменений: ${dirtyCount}` : 'Действия применяются к выбору'}</small></div></div>
+        <div className="workspace-selection"><span className="workspace-selection-number">{included.length.toLocaleString('ru-RU')}</span><div><strong>Выбрано для обработки</strong><small>{isImport ? `Пустых: ${countEmpty(included)} · требуют внимания: ${errorCount}` : dirtyCount ? `Несохранённых изменений: ${dirtyCount}` : !included.length ? 'Отметьте объекты в таблице' : ''}</small></div></div>
         <div className="workspace-command-actions">{isImport ? <><button className="btn btn-secondary" disabled={busy || !canEdit || !included.length} onClick={() => action('validate')}><WorkspaceIcon name="download" />Подготовить XLSX</button><button className="btn btn-primary" disabled={busy || !canEdit || !included.length} onClick={() => action('commit')}><WorkspaceIcon name="upload" />{busy ? 'Подождите…' : 'Загрузить выбранные'}</button></> : <>
           {!!dirtyCount && <button className="btn btn-secondary" disabled={busy || !canEdit} onClick={() => action('save')}><WorkspaceIcon name="check" />Сохранить изменения</button>}
           <details className="workspace-more-actions" ref={actionsMenu}><summary className="btn btn-secondary">Действия<WorkspaceIcon name="chevron" /></summary><div role="group" aria-label="Действия с выбранными профилями"><button disabled={busy || !canEdit || !included.length} onClick={() => action('export')}><WorkspaceIcon name="download" />Экспортировать выбранные</button>{workspace?.canSubmitMaster && <button disabled={busy || !included.length} onClick={() => action('send')}><WorkspaceIcon name="shield" />Отправить на подтверждение</button>}{workspace?.canManageStaff && <button disabled={busy || !included.length} onClick={() => action('publish')}><WorkspaceIcon name="shield" />Публиковать эталоны сотрудников</button>}<button disabled={busy || !readyCount} onClick={() => setSelected(new Set(readyRows.map(row => row.id)))}><WorkspaceIcon name="check" />Выбрать только готовые</button><button className="workspace-delete-action" disabled={busy || !canEdit || !included.length} onClick={deleteProfiles}><WorkspaceIcon name="delete" />Удалить выбранные</button></div></details>
@@ -965,7 +966,7 @@ export default function WorkspacePage({
     {profilesReady && !rows.length && <section className="workspace-empty"><span className="workspace-empty-icon"><WorkspaceIcon name="grid" /></span><h2>Нет профилей для работы</h2><p>Загрузите файлы или проверьте статус опубликованных объектов в разделе «Мои заявки».</p><a className="btn btn-primary" href="/upload"><WorkspaceIcon name="upload" />Загрузить файлы</a></section>}
     </div>
 
-    {result && <section className="workspace-search-results" hidden={!showingResults} tabIndex="0" aria-label="Результаты поиска"><div className="workspace-data-heading"><div><span className="workspace-eyebrow">Поиск завершён</span><h2>Результаты полного поиска</h2><p>Проверено: {result.profiles.filter(profile => profile.state === 'CHECKED').length}; без генотипа: {result.profiles.filter(profile => profile.state === 'NO_GENOTYPE').length}; ниже порога поиска: {result.profiles.filter(profile => profile.state === 'INSUFFICIENT_DATA').length}.</p></div></div>
+    {result && <section className="workspace-search-results" hidden={!showingResults} tabIndex="0" aria-label="Результаты поиска"><div className="workspace-data-heading"><div><h2>Результаты полного поиска</h2><p>Проверено: {result.profiles.filter(profile => profile.state === 'CHECKED').length}; без генотипа: {result.profiles.filter(profile => profile.state === 'NO_GENOTYPE').length}; ниже порога поиска: {result.profiles.filter(profile => profile.state === 'INSUFFICIENT_DATA').length}.</p></div></div>
       {result.outdated && <div className="workspace-message workspace-message-error" role="alert">Критерии поиска обновлены. Это архивный результат; выполните повторный полный поиск. Прежние результаты не используются для публикации и выгрузки.</div>}
       <WorkspaceSearchResultTabs key={result.id} result={result} colors={resultColors}
         exportingDuplicates={exportingDuplicates} onDuplicateExport={async (stage, historyFilter) => {
@@ -1000,7 +1001,7 @@ export default function WorkspacePage({
     {details && <dialog className="workspace-editor-dialog" ref={editorDialog} aria-label="Генотип и источник объекта" onCancel={() => setDetails(null)} onClick={e => {
       if (e.target === e.currentTarget) setDetails(null);
     }}>
-      <div className="workspace-editor-header"><div><span className="workspace-eyebrow">Генотип объекта</span><h2>{details.objectNumber || 'Без номера'}<span className="workspace-type" data-type={details.expertiseType}>{types[details.expertiseType] || 'Тип не задан'}</span></h2></div><button className="workspace-icon-button" aria-label="Закрыть окно" onClick={() => setDetails(null)}><WorkspaceIcon name="close" /></button></div>
+      <div className="workspace-editor-header"><div><h2>Генотип объекта {details.objectNumber || 'Без номера'}<span className="workspace-type" data-type={details.expertiseType}>{types[details.expertiseType] || 'Тип не задан'}</span></h2></div><button className="workspace-icon-button" aria-label="Закрыть окно" onClick={() => setDetails(null)}><WorkspaceIcon name="close" /></button></div>
       <div className="workspace-editor-body"><div className="workspace-editor-summary"><span><strong>{details.year || '—'}</strong>Год</span><span><strong>{previewLoci.filter(locus => genotypePreview[locus]?.length).length}</strong>Локусов с данными</span><span className="workspace-editor-source" title={details.sourceFilename || details.provenance?.sourceFilename || ''}><WorkspaceIcon name="file" />{details.sourceFilename || details.provenance?.sourceFilename || 'Профиль из личного массива'}</span></div>
         {details.expertiseType === 'chs' && <p className="workspace-assigned-detail"><strong>{ASSIGNED_HEADER}:</strong> {details.assignedNumber || 'Не указан в исходном Excel'}</p>}
         <div className="workspace-genotype-grid">{previewLoci.map(locus => <label key={locus}>{locus}<input className="form-input" aria-label={`Аллели ${locus}`} aria-invalid={detailIssues.some(issue => issue.locus === locus) || undefined} readOnly={!canEdit} value={Object.hasOwn(locusEdits, locus) ? locusEdits[locus] : Array.isArray(genotypePreview[locus]) ? genotypePreview[locus].join(',') : String(genotypePreview[locus] ?? '')} onChange={e => {

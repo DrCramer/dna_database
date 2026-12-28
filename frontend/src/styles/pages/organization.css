@@ -9,45 +9,10 @@
   margin-bottom: var(--space-5);
 }
 
-:where(.organizations-page, .departments-page, .expert-groups-page) .access-denied {
-  padding: 2.5rem;
-  text-align: center;
-  background: var(--alert-error-bg);
-  border: 1px solid var(--alert-error-border);
-  border-radius: var(--border-radius-lg);
-  color: var(--alert-error-text);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .loading-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 3rem;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  border-radius: var(--border-radius-xl);
-  box-shadow: var(--shadow-card);
+.organization-loading {
+  padding: var(--space-5);
   color: var(--text-secondary);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .loading-spinner {
-  width: 40px;
-  height: 40px;
-  margin-bottom: var(--space-4);
-  border: 4px solid var(--border-color);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: ui-organization-organization-spin 1s linear infinite;
-}
-
-@keyframes ui-organization-organization-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
+  text-align: center;
 }
 
 :where(.organizations-page, .departments-page, .expert-groups-page) .department-create-panel {
@@ -79,14 +44,6 @@
 
 :where(.organizations-page, .departments-page, .expert-groups-page) .organization-table-shell tbody tr {
   transition: background var(--transition-base);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .organization-row-even {
-  background: var(--bg-card);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .organization-row-odd {
-  background: var(--bg-secondary);
 }
 
 :where(.organizations-page, .departments-page, .expert-groups-page) .organization-muted {
@@ -253,24 +210,6 @@
   background: var(--bg-card);
 }
 
-:where(.organizations-page, .departments-page, .expert-groups-page) .organization-modal-panel {
-  overflow: auto;
-  padding: var(--space-6);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .organization-modal-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
-}
-
-:where(.organizations-page, .departments-page, .expert-groups-page) .organization-modal-header h3 {
-  margin: 0;
-  color: var(--text-primary);
-}
-
 :where(.organizations-page, .departments-page, .expert-groups-page) .organization-list-stack {
   display: flex;
   flex-direction: column;
@@ -307,3 +246,41 @@
     width: 100%;
   }
 }
+
+/* Нативное окно держит фокус до закрытия, включая работу с клавиатуры. */
+.management-dialog {
+  width: calc(100% - 2 * var(--space-4));
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  overflow-wrap: anywhere;
+}
+.management-dialog[open] { display: flex; flex-direction: column; }
+.management-dialog::backdrop { background: var(--surface-overlay); }
+.management-dialog .modal-body { flex: 1 1 auto; min-height: 0; }
+.management-dialog .form-group:last-child { margin-bottom: 0; }
+.management-dialog .form-actions { margin-top: var(--space-4); padding-top: var(--space-4); }
+.organization-table-shell .editable-text {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  background: transparent;
+  color: var(--text-link);
+  cursor: pointer;
+}
+.organization-table-shell .editable-text:hover { text-decoration: underline; }
+.organization-table-shell .editable-text:focus-visible { outline: 2px solid var(--brand-primary); outline-offset: 3px; }
+.organization-table-shell .form-input { min-width: 10rem; }
+.expert-groups-page .department-create-grid { display: grid; gap: var(--space-3); }
+.expert-groups-page .department-create-grid .form-group { margin: 0; }
+.expert-groups-page .department-create-panel h2 { font-size: var(--font-size-lg); margin-bottom: var(--space-4); }
+:is(.organizations-page, .departments-page, .expert-groups-page) .btn:not(.btn-icon) { white-space: normal; }
+:is(.organizations-page, .departments-page, .expert-groups-page) .organization-table-shell :is(.department-action-edit, .organization-action-edit, .department-action-settings) { color: var(--text-secondary); }

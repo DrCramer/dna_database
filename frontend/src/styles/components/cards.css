@@ -11,13 +11,7 @@
   transition:
     border-color var(--motion-fast),
     box-shadow var(--motion-fast),
-    background-color var(--motion-fast),
-    transform var(--motion-fast);
-}
-
-.card:hover {
-  border-color: var(--border-default);
-  box-shadow: var(--shadow-md);
+    background-color var(--motion-fast);
 }
 
 .card-header {
@@ -58,7 +52,6 @@
 }
 
 .card-clickable:hover {
-  transform: translateY(-2px);
   border-color: var(--brand-primary);
   box-shadow: var(--shadow-md);
 }
@@ -71,7 +64,7 @@
   transition: all var(--motion-fast);
 }
 
-.loci-card:hover {
+.loci-card:focus-within {
   background: var(--surface-card-hover);
   border-color: var(--brand-primary);
 }
@@ -103,11 +96,13 @@
   padding: var(--space-6);
   text-align: left;
   cursor: pointer;
-  transition: all var(--motion-fast); width: 100%; height: 100%; min-width: 0;
+  transition: background-color var(--motion-fast), border-color var(--motion-fast);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
 }
 
 .quick-action-card:hover {
-  transform: translateY(-2px);
   background: var(--surface-card-hover);
   border-color: var(--brand-primary);
   box-shadow: var(--shadow-md);
@@ -140,7 +135,7 @@
 }
 
 .stats-card {
-  background: linear-gradient(135deg, var(--surface-elevated) 0%, var(--surface-card) 100%);
+  background: var(--surface-card);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
   padding: var(--space-6);

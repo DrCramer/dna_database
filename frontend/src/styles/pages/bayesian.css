@@ -1,111 +1,36 @@
-/* ========================================
-   BAYESIAN ANALYSIS - CONSOLIDATED STYLES
-   ========================================
-
-   СИСТЕМА ТЕМ:
-   Этот CSS файл использует CSS переменные (custom properties) для поддержки
-   светлой и темной темы. Переменные определяются в корневом файле проекта
-   и автоматически переключаются при смене темы.
-
-   ИСПОЛЬЗУЕМЫЕ ПЕРЕМЕННЫЕ ТЕМ:
-   --bg-primary      - основной фон (светлая: белый, темная: темно-серый)
-   --bg-secondary    - вторичный фон (светлая: светло-серый, темная: серый)
-   --bg-tertiary     - третичный фон (светлая: очень светло-серый, темная: средне-серый)
-   --bg-card         - фон карточек (светлая: белый, темная: темно-серый)
-   --bg-navbar       - фон навигации (светлая: темно-серый, темная: темно-серый)
-   --bg-hover        - фон при наведении (светлая: светло-серый, темная: серый)
-
-   --text-primary    - основной текст (светлая: темный, темная: светлый)
-   --text-secondary  - вторичный текст (светлая: серый, темная: светло-серый)
-   --text-navbar     - текст навигации (светлая: белый, темная: белый)
-   --text-muted      - приглушенный текст (светлая: светло-серый, темная: темно-серый)
-
-   --border-color    - цвет границ (светлая: светло-серый, темная: темно-серый)
-   --shadow-card     - тень карточек (светлая: легкая, темная: темная)
-
-   --color-primary   - основной цвет (синий - одинаковый для обеих тем)
-   --color-success   - цвет успеха (зеленый - одинаковый для обеих тем)
-   --color-warning   - цвет предупреждения (оранжевый - одинаковый для обеих тем)
-   --color-danger    - цвет опасности (красный - одинаковый для обеих тем)
-   --color-info      - информационный цвет (голубой - одинаковый для обеих тем)
-
-   --alert-*-bg      - фон алертов (адаптируется под тему)
-   --alert-*-text    - текст алертов (адаптируется под тему)
-   --alert-*-border  - границы алертов (адаптируется под тему)
-
-   ПРИНУДИТЕЛЬНЫЕ СТИЛИ (НЕ ЗАВИСЯТ ОТ ТЕМЫ):
-   Некоторые элементы имеют принудительные цвета с !important:
-   - Текст в блоке "Результаты анализа качества" всегда черный (#000000)
-   ======================================== */
-
-/* ========================================
-   1. BAYESIAN ANALYSIS APP - MAIN STYLES
-   ======================================== */
-
-.bayesian-analysis-app {
-    min-height: 100vh;
-    background: var(--bg-secondary);
-    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-    transition: background-color 0.3s ease;
+/* The shared page panel is the only outer surface. */
+.bayesian-page-shell .bayesian-page-panel {
+    padding: var(--space-4);
 }
 
-/* Header Styles */
-:where(.bayesian-analysis-app) .bayesian-app-header {
-    background: var(--surface-card);
-    color: var(--text-primary);
-    padding: var(--space-6) var(--space-8);
-    box-shadow: var(--shadow-card);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    transition: background-color 0.3s ease, color 0.3s ease;
-}
-
-:where(.bayesian-analysis-app) .bayesian-app-header h1 {
-    margin: 0;
-    font-size: 1.8rem;
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-primary);
-}
-
-:where(.bayesian-analysis-app) .header-controls {
-    display: flex;
-    gap: var(--space-4);
-}
-
-:where(.bayesian-analysis-app) .help-button:hover {
-    border-color: rgba(255, 255, 255, 0.5);
-}
-/* Navigation Tabs */
 :where(.bayesian-analysis-app) .main-navigation {
-    background: var(--bg-card);
-    padding: 0;
-    box-shadow: var(--shadow-card);
     display: flex;
-    border-bottom: 1px solid var(--border-color);
-    transition: background-color 0.3s ease, border-color 0.3s ease;
+    align-items: stretch;
+    gap: var(--space-2);
+    border-bottom: 1px solid var(--border-default);
+    padding-bottom: var(--space-3);
 }
 
-:where(.bayesian-analysis-app) .nav-tab {
-    border-bottom: 3px solid transparent;
-    position: relative;
+:where(.bayesian-analysis-app) .main-navigation .help-button {
+    margin-inline-start: auto;
 }
 
-:where(.bayesian-analysis-app) .nav-tab.active {
-    border-bottom-color: var(--color-primary);
+:where(.bayesian-analysis-app) .bayesian-content {
+    padding-top: var(--space-4);
 }
 
-/* Main Content */
-:where(.bayesian-analysis-app) .main-content {
-    padding: var(--space-6);
-    overflow: visible;
+:where(.bayesian-analysis-app) .panel-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
 }
 
-:where(.bayesian-analysis-app) .quality-control-panel,
-:where(.bayesian-analysis-app) .genotype-comparison-panel {
-    width: 100%;
-    overflow: visible;
+:where(.bayesian-analysis-app) .panel-content > section > h3 {
+    margin: 0 0 var(--space-2);
+    font-size: var(--font-size-lg);
+    color: var(--text-primary);
 }
+
 /* ========================================
    2. SAMPLE SELECTOR COMPONENT STYLES
    ======================================== */
@@ -127,8 +52,8 @@
     position: relative;
 }
 
-:where(.bayesian-analysis-app) .dropdown-arrow {
-    padding: var(--space-2);
+:where(.bayesian-analysis-app) .sample-chevron {
+    margin-inline-end: var(--space-2);
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     pointer-events: none;
@@ -139,7 +64,7 @@
     padding: var(--space-2);
     background: var(--bg-tertiary);
     border-radius: var(--radius-sm);
-    border-left: 4px solid var(--color-primary);
+    border: 1px solid var(--brand-primary);
 }
 
 :where(.bayesian-analysis-app) .sample-details {
@@ -168,7 +93,7 @@
     width: 12px;
     height: 12px;
     border-radius: 50%;
-    border: 2px solid white;
+    border: 2px solid var(--surface-card);
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
 }
 
@@ -177,13 +102,14 @@
     position: fixed;
     background: var(--bg-card);
     transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-    border: 2px solid var(--border-color);
+    border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    box-shadow: var(--shadow-md);
     z-index: 99999;
     max-height: 300px;
     overflow: hidden;
-    min-width: 500px;
+    min-width: 0;
+    max-width: calc(100vw - 24px);
 }
 
 :where(.bayesian-analysis-app) .dropdown-loading,
@@ -195,8 +121,9 @@
 }
 
 :where(.bayesian-analysis-app) .dropdown-list {
-    max-height: 300px;
+    max-height: inherit;
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 :where(.bayesian-analysis-app) .dropdown-item {
@@ -206,13 +133,14 @@
     border-bottom: 1px solid var(--border-color);
 }
 
-:where(.bayesian-analysis-app) .dropdown-item:hover {
+:where(.bayesian-analysis-app) .dropdown-item:hover,
+:where(.bayesian-analysis-app) .dropdown-item.is-focused {
     background: var(--bg-hover);
 }
 
 :where(.bayesian-analysis-app) .dropdown-item.selected {
     background: var(--bg-tertiary);
-    border-left: 4px solid var(--color-primary);
+    border: 1px solid var(--brand-primary);
 }
 
 :where(.bayesian-analysis-app) .dropdown-item:last-child {
@@ -247,8 +175,8 @@
 
 :where(.bayesian-analysis-app) .sample-name mark,
 :where(.bayesian-analysis-app) .sample-id mark {
-    background-color: #00e5ff; /* Яркий голубой/циан для темной темы */
-    color: var(--text-primary); /* Черный текст для контраста */
+    background-color: var(--status-warning-bg);
+    color: var(--text-primary);
     padding: 1px 3px;
     border-radius: var(--radius-sm);
     font-weight: var(--font-weight-bold);
@@ -306,8 +234,8 @@
 :where(.bayesian-analysis-app) .sample-name-field mark,
 :where(.bayesian-analysis-app) .sample-name-tech mark,
 :where(.bayesian-analysis-app) .sample-privoz mark {
-    background-color: #00e5ff; /* Яркий голубой/циан для темной темы */
-    color: var(--text-primary); /* Черный текст для контраста */
+    background-color: var(--status-warning-bg);
+    color: var(--text-primary);
     padding: 1px 3px;
     border-radius: var(--radius-sm);
     font-weight: var(--font-weight-bold);
@@ -334,78 +262,10 @@
    3. QUALITY CONTROL PANEL STYLES
    ======================================== */
 
-:where(.bayesian-analysis-app) .quality-control-panel {
-    background: var(--bg-card);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
-    overflow: visible;
-    border: 1px solid var(--border-color);
-    transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-/* Panel Header */
-:where(.bayesian-analysis-app) .panel-header {
-    background: var(--surface-muted);
-    color: var(--text-inverse);
-    padding: var(--space-6) var(--space-8);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    transition: background-color 0.3s ease;
-}
-
-:where(.bayesian-analysis-app) .panel-header h2 {
-    margin: 0;
-    font-size: 1.4rem;
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-inverse);
-}
-
-:where(.bayesian-analysis-app) .panel-controls {
-    display: flex;
-    gap: var(--space-4);
-}
-
-:where(.bayesian-analysis-app) .panel-controls .help-button:hover {
-    border-color: rgba(255, 255, 255, 0.5);
-}
-/* Panel Content */
-:where(.bayesian-analysis-app) .panel-content {
-    padding: var(--space-8);
-    overflow: visible;
-}
-
-/* Sections */
-:where(.bayesian-analysis-app) .sample-selection-section,
-:where(.bayesian-analysis-app) .analysis-controls,
-:where(.bayesian-analysis-app) .results-section,
-:where(.bayesian-analysis-app) .reports-section,
-:where(.bayesian-analysis-app) .history-section {
-    margin-bottom: var(--space-8);
-}
-
-:where(.bayesian-analysis-app) .sample-selection-section:last-child,
-:where(.bayesian-analysis-app) .analysis-controls:last-child,
-:where(.bayesian-analysis-app) .results-section:last-child,
-:where(.bayesian-analysis-app) .reports-section:last-child,
-:where(.bayesian-analysis-app) .history-section:last-child {
-    margin-bottom: 0;
-}
-
-:where(.bayesian-analysis-app) .sample-selection-section h3,
-:where(.bayesian-analysis-app) .history-section h3 {
-    margin: 0 0 var(--space-4) 0;
-    font-size: 1.2rem;
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-primary);
-    border-bottom: 2px solid var(--border-color);
-    padding-bottom: var(--space-2);
-}
-
 /* Control Buttons */
 :where(.bayesian-analysis-app) .control-buttons {
     display: flex;
-    gap: var(--space-4);
+    gap: var(--space-2);
     flex-wrap: wrap;
 }
 
@@ -453,7 +313,6 @@
 
 :where(.bayesian-analysis-app) .history-item:hover {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    transform: translateY(-1px);
 }
 
 :where(.bayesian-analysis-app) .history-sample {
@@ -493,7 +352,7 @@
 /* Results Header */
 :where(.bayesian-analysis-app) .results-header {
     background: var(--surface-muted); /* АДАПТИРУЕТСЯ: светлая/темная тема */
-    color: var(--text-inverse); /* СТАТИЧНО: всегда белый для контраста с navbar */
+    color: var(--text-primary);
     padding: var(--space-6) var(--space-8);
 }
 
@@ -577,7 +436,7 @@
 /* Results Grid */
 :where(.bayesian-analysis-app) .results-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(350px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr));
     gap: var(--space-6);
     padding: var(--space-8);
 }
@@ -593,7 +452,6 @@
 
 :where(.bayesian-analysis-app) .result-card:hover {
     box-shadow: var(--shadow-card); /* АДАПТИРУЕТСЯ: светлая/темная тема */
-    transform: translateY(-2px);
 }
 
 :where(.bayesian-analysis-app) .perspective-card {
@@ -719,10 +577,10 @@
 
 :where(.bayesian-analysis-app) .recommendation {
     background: var(--alert-success-bg); /* АДАПТИРУЕТСЯ: фон успеха под тему */
-    border-left: 4px solid var(--color-success); /* АДАПТИРУЕТСЯ: цвет успеха */
+    border: 1px solid var(--alert-success-border); /* АДАПТИРУЕТСЯ: цвет успеха */
     padding: var(--space-2) var(--space-3);
     margin-bottom: var(--space-2);
-    border-radius: 0 4px 4px 0;
+    border-radius: var(--radius-md);
     font-size: var(--font-size-md);
     color: var(--alert-success-text); /* АДАПТИРУЕТСЯ: текст успеха под тему */
 }
@@ -768,8 +626,8 @@
     align-items: center;
     padding: var(--space-2) var(--space-3);
     background: var(--alert-warning-bg); /* АДАПТИРУЕТСЯ: фон предупреждения под тему */
-    border-left: 4px solid var(--color-warning); /* АДАПТИРУЕТСЯ: цвет предупреждения */
-    border-radius: 0 4px 4px 0;
+    border: 1px solid var(--alert-warning-border); /* АДАПТИРУЕТСЯ: цвет предупреждения */
+    border-radius: var(--radius-md);
     margin-bottom: var(--space-2);
 }
 
@@ -786,49 +644,18 @@
    5. GENOTYPE COMPARISON PANEL STYLES
    ======================================== */
 
-:where(.bayesian-analysis-app) .genotype-comparison-panel {
-    background: var(--bg-card);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-card);
-    overflow: visible;
-    border: 1px solid var(--border-color);
-    transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
-}
-
-/* Comparison Type Selector */
-:where(.bayesian-analysis-app) .comparison-type-section,
-:where(.bayesian-analysis-app) .sample-selection-section,
-:where(.bayesian-analysis-app) .analysis-controls,
-:where(.bayesian-analysis-app) .results-section,
-:where(.bayesian-analysis-app) .reports-section,
-:where(.bayesian-analysis-app) .history-section {
-    margin-bottom: var(--space-8);
-}
-
-:where(.bayesian-analysis-app) .comparison-type-section:last-child,
-:where(.bayesian-analysis-app) .sample-selection-section:last-child,
-:where(.bayesian-analysis-app) .analysis-controls:last-child,
-:where(.bayesian-analysis-app) .results-section:last-child,
-:where(.bayesian-analysis-app) .reports-section:last-child,
-:where(.bayesian-analysis-app) .history-section:last-child {
-    margin-bottom: 0;
-}
-
-:where(.bayesian-analysis-app) .comparison-type-section h3,
-:where(.bayesian-analysis-app) .sample-selection-section h3,
-:where(.bayesian-analysis-app) .history-section h3 {
-    margin: 0 0 var(--space-4) 0;
-    font-size: 1.2rem;
-    font-weight: var(--font-weight-semibold);
-    color: var(--text-primary);
-    border-bottom: 2px solid var(--border-color);
-    padding-bottom: var(--space-2);
-}
-
 :where(.bayesian-analysis-app) .comparison-type-selector {
     display: flex;
-    gap: var(--space-8);
+    gap: var(--space-2) var(--space-5);
     flex-wrap: wrap;
+}
+
+:where(.bayesian-analysis-app) .radio-option {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-height-sm);
+    gap: var(--space-2);
+    cursor: pointer;
 }
 
 :where(.bayesian-analysis-app) .radio-option input[type="radio"]:checked + span {
@@ -838,7 +665,7 @@
 /* Sample Selectors */
 :where(.bayesian-analysis-app) .sample-selectors {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: var(--space-6);
 }
 
@@ -877,7 +704,7 @@
 /* Results Summary */
 :where(.bayesian-analysis-app) .results-summary {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
     gap: var(--space-6);
     padding: var(--space-8);
 }
@@ -893,7 +720,6 @@
 
 :where(.bayesian-analysis-app) .summary-card:hover {
     box-shadow: var(--shadow-card);
-    transform: translateY(-2px);
 }
 
 :where(.bayesian-analysis-app) .summary-card .card-header {
@@ -1046,7 +872,7 @@
     padding: var(--space-4);
     background: var(--alert-warning-bg);
     border-radius: var(--radius-sm);
-    border-left: 4px solid var(--color-warning);
+    border: 1px solid var(--alert-warning-border);
 }
 
 :where(.bayesian-analysis-app) .warnings-section h5 {
@@ -1186,7 +1012,6 @@
 
 :where(.bayesian-analysis-app) .search-result-item:hover {
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-    transform: translateY(-1px);
 }
 
 :where(.bayesian-analysis-app) .result-header {
@@ -1474,13 +1299,6 @@
     justify-content: center;
     font-size: var(--font-size-3xl);
     font-weight: var(--font-weight-bold);
-    animation: ui-bayesian-checkmarkBounce 0.6s ease-out;
-}
-
-@keyframes ui-bayesian-checkmarkBounce {
-    0% { transform: scale(0); }
-    50% { transform: scale(1.2); }
-    100% { transform: scale(1); }
 }
 
 :where(.bayesian-analysis-app) .completion-text {
@@ -1644,7 +1462,6 @@
 
 /* Hover Effects */
 :where(.bayesian-analysis-app) .status-message:hover {
-    transform: translateY(-2px);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
 }
 
@@ -1656,27 +1473,19 @@
    9. HELP SYSTEM COMPONENT STYLES
    ======================================== */
 
-@keyframes ui-bayesian-overlayFadeIn {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
-
 :where(.bayesian-analysis-app) .help-system {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    width: min(1050px, calc(100% - var(--space-6)));
+    max-height: calc(100dvh - var(--space-6));
+    height: min(80dvh, 760px);
+    padding: 0;
+    margin: auto;
+    color: var(--text-primary);
 }
 
-@keyframes ui-bayesian-helpSystemSlideIn {
-    from {
-        opacity: 0;
-        transform: scale(0.9) translateY(-20px);
-    }
-    to {
-        opacity: 1;
-        transform: scale(1) translateY(0);
-    }
+:where(.bayesian-analysis-app) .help-system::backdrop {
+    background: var(--surface-overlay);
 }
+
 /* Help Header */
 :where(.bayesian-analysis-app) .help-header {
     display: flex;
@@ -1691,13 +1500,14 @@
 /* Help Content */
 :where(.bayesian-analysis-app) .help-content {
     display: flex;
+    min-height: 0;
     flex: 1;
     overflow: hidden;
 }
 
 /* Help Sidebar */
 :where(.bayesian-analysis-app) .help-sidebar {
-    width: 300px;
+    width: min(35%, 300px);
     background: var(--surface-muted);
     border-right: 1px solid var(--border-default);
     display: flex;
@@ -1736,8 +1546,11 @@
 }
 
 :where(.bayesian-analysis-app) .topic-button {
+    width: 100%;
+    justify-content: flex-start;
+    white-space: normal;
     text-align: left;
-    border-left: 3px solid transparent;
+    border-radius: 0;
 }
 
 :where(.bayesian-analysis-app) .topic-button.active {
@@ -1746,6 +1559,8 @@
 /* Help Main Content */
 :where(.bayesian-analysis-app) .help-main {
     flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
     overflow-y: auto;
     background: var(--bg-card);
     transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
@@ -1822,20 +1637,6 @@
     margin-right: 0.5rem;
 }
 
-/* Help Footer */
-
-:where(.bayesian-analysis-app) .help-navigation {
-    display: flex;
-    gap: var(--space-4);
-    justify-content: center;
-}
-
-:where(.bayesian-analysis-app) .nav-button {
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-}
 /* Scrollbar Styling for Help System */
 :where(.bayesian-analysis-app) .topics-list::-webkit-scrollbar,
 :where(.bayesian-analysis-app) .help-main::-webkit-scrollbar {
@@ -1925,7 +1726,7 @@
     gap: var(--space-4);
 }
 
-:where(.bayesian-analysis-app) .radio-option {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option {
     align-items: center;
     display: flex;
     flex-direction: column;
@@ -1938,22 +1739,22 @@
     transition: background-color 0.3s ease, border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
-:where(.bayesian-analysis-app) .radio-option:hover {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option:hover {
     border-color: var(--color-success);
     background: var(--bg-hover);
 }
 
-:where(.bayesian-analysis-app) .radio-option input[type="radio"] {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option input[type="radio"] {
     margin: 0;
     cursor: pointer;
 }
 
-:where(.bayesian-analysis-app) .radio-option:has(input[type="radio"]:checked) {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option:has(input[type="radio"]:checked) {
     border-color: var(--color-success);
     background: rgba(45, 143, 45, 0.1);
 }
 
-:where(.bayesian-analysis-app) .radio-option span {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option span {
     transition: all 0.3s ease;
     font-size: var(--font-size-lg);
     font-weight: var(--font-weight-semibold);
@@ -1963,7 +1764,7 @@
     gap: var(--space-2);
 }
 
-:where(.bayesian-analysis-app) .radio-option small {
+:where(.bayesian-analysis-app) .report-type-selector .radio-option small {
     font-size: var(--font-size-sm);
     color: var(--text-secondary);
     font-weight: var(--font-weight-normal);
@@ -2024,7 +1825,7 @@
 /* Report Templates */
 :where(.bayesian-analysis-app) .templates-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     gap: var(--space-4);
 }
 
@@ -2041,7 +1842,6 @@
 :where(.bayesian-analysis-app) .template-card:hover {
     border-color: var(--color-success);
     box-shadow: 0 2px 8px rgba(45, 143, 45, 0.1);
-    transform: translateY(-2px);
 }
 
 :where(.bayesian-analysis-app) .template-icon {
@@ -2159,27 +1959,60 @@
 
 /* Responsive Design for App */
 @media (max-width: 768px) {
-    :where(.bayesian-analysis-app) .bayesian-app-header {
-        padding: var(--space-4);
-        flex-direction: column;
-        gap: var(--space-4);
-        text-align: center;
-    }
-
-    :where(.bayesian-analysis-app) .bayesian-app-header h1 {
-        font-size: 1.4rem;
+    .bayesian-page-shell .bayesian-page-panel {
+        padding: var(--space-3);
     }
 
     :where(.bayesian-analysis-app) .main-navigation {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+        gap: var(--space-1);
+    }
+
+    :where(.bayesian-analysis-app) .main-navigation .btn {
+        padding: var(--space-2) var(--space-1);
+        min-width: 0;
+        white-space: normal;
+        font-size: var(--font-size-sm);
+    }
+
+    :where(.bayesian-analysis-app) .main-navigation .help-button {
+        min-width: var(--control-height-md);
+    }
+
+    :where(.bayesian-analysis-app) .main-navigation .help-button span {
+        display: none;
+    }
+
+    :where(.bayesian-analysis-app) .help-content {
         flex-direction: column;
     }
 
-    :where(.bayesian-analysis-app) .nav-tab {
-        text-align: center;
+    :where(.bayesian-analysis-app) .help-sidebar {
+        width: 100%;
+        max-height: 30%;
+        border: 0;
+        border-bottom: 1px solid var(--border-default);
     }
 
-    :where(.bayesian-analysis-app) .main-content {
-        padding: var(--space-6);
+    :where(.bayesian-analysis-app) .help-system :is(.search-section, .help-article, .help-header) {
+        padding: var(--space-3);
+    }
+
+    :where(.bayesian-analysis-app) .topics-list {
+        padding: 0;
+    }
+
+    :where(.bayesian-analysis-app) .topics-list h3 {
+        display: none;
+    }
+
+    :where(.bayesian-analysis-app) .help-article h1 {
+        font-size: var(--font-size-xl);
+    }
+
+    :where(.bayesian-analysis-app) .sample-meta {
+        flex-wrap: wrap;
     }
 
     /* Sample Selector Responsive */
@@ -2197,22 +2030,6 @@
         flex-direction: column;
         align-items: flex-start;
         gap: var(--space-1);
-    }
-
-    /* Panel Responsive */
-    :where(.bayesian-analysis-app) .panel-header {
-        padding: var(--space-4);
-        flex-direction: column;
-        gap: var(--space-4);
-        text-align: center;
-    }
-
-    :where(.bayesian-analysis-app) .panel-header h2 {
-        font-size: 1.2rem;
-    }
-
-    :where(.bayesian-analysis-app) .panel-content {
-        padding: var(--space-4);
     }
 
     :where(.bayesian-analysis-app) .control-buttons {
@@ -2305,27 +2122,6 @@
     }
 }
 @media (max-width: 480px) {
-    :where(.bayesian-analysis-app) .bayesian-app-header h1 {
-        font-size: 1.2rem;
-    }
-
-    :where(.bayesian-analysis-app) .panel-header {
-        padding: var(--space-3);
-    }
-
-    :where(.bayesian-analysis-app) .panel-header h2 {
-        font-size: 1.1rem;
-    }
-
-    :where(.bayesian-analysis-app) .panel-content {
-        padding: var(--space-3);
-    }
-
-    :where(.bayesian-analysis-app) .sample-selection-section h3,
-:where(.bayesian-analysis-app) .history-section h3 {
-        font-size: 1.1rem;
-    }
-
     :where(.bayesian-analysis-app) .history-item {
         padding: var(--space-3);
     }
@@ -2405,7 +2201,7 @@
 /* Focus States for Accessibility */
 :where(.bayesian-analysis-app) .primary-button:focus,
 :where(.bayesian-analysis-app) .secondary-button:focus,
-:where(.bayesian-analysis-app) .panel-controls .help-button:focus,
+:where(.bayesian-analysis-app) .help-button:focus-visible,
 :where(.bayesian-analysis-app) .radio-option:focus-within,
 :where(.bayesian-analysis-app) .checkbox-option:focus-within,
 :where(.bayesian-analysis-app) .template-card:focus {
@@ -2423,17 +2219,12 @@
 }
 
 /* High Contrast Mode */
-@media (prefers-contrast: high) {
+@media (prefers-contrast: more) {
     :where(.bayesian-analysis-app) .quality-control-panel,
 :where(.bayesian-analysis-app) .genotype-comparison-panel,
 :where(.bayesian-analysis-app) .quality-reports,
 :where(.bayesian-analysis-app) .comparison-reports {
         border: 2px solid var(--text-primary);
-    }
-
-    :where(.bayesian-analysis-app) .panel-header {
-        background: var(--text-primary);
-        color: var(--text-inverse);
     }
 
     :where(.bayesian-analysis-app) .radio-option,
@@ -2474,22 +2265,22 @@
 
     :where(.bayesian-analysis-app) .status-message.success {
         border-color: var(--status-success);
-        background: #e8f5e8;
+        background: var(--status-success-bg);
     }
 
     :where(.bayesian-analysis-app) .status-message.warning {
         border-color: var(--status-warning);
-        background: #fff8e1;
+        background: var(--status-warning-bg);
     }
 
     :where(.bayesian-analysis-app) .status-message.error {
         border-color: var(--status-danger);
-        background: #ffeaea;
+        background: var(--status-danger-bg);
     }
 
     :where(.bayesian-analysis-app) .status-message.info {
         border-color: var(--status-info);
-        background: #e3f2fd;
+        background: var(--status-info-bg);
     }
 
     :where(.bayesian-analysis-app) .message-text {
@@ -2497,35 +2288,3 @@
         font-weight: var(--font-weight-medium);
     }
 }
-
-/* ========================================
-   END OF CONSOLIDATED STYLES
-   ========================================
-
-   ИТОГОВАЯ ИНФОРМАЦИЯ О ТЕМАХ:
-
-   1. АДАПТИВНЫЕ ЭЛЕМЕНТЫ (работают с обеими темами):
-      - Все фоны через var(--bg-*)
-      - Все границы через var(--border-color)
-      - Все тени через var(--shadow-card)
-      - Основные цвета через var(--color-*)
-      - Алерты через var(--alert-*)
-      - ВСЕ тексты через var(--text-primary) и var(--text-secondary)
-
-   2. СТАТИЧНЫЕ ЭЛЕМЕНТЫ (не зависят от темы):
-      - Белый текст на navbar (для контраста)
-      - Основные цвета кнопок (синий, зеленый, красный)
-      - Некоторые специальные цвета для индикаторов
-
-   3. ПРИНУДИТЕЛЬНЫЕ ЭЛЕМЕНТЫ (с !important для приоритета):
-      ✅ ВСЕ АДАПТИРОВАНЫ! Теперь используют var(--text-primary) !important
-      - Текст в блоке "Результаты анализа качества"
-      - Заголовки карточек результатов
-      - Метки метрик и детали строк
-      - Заголовки рекомендаций
-      - Элементы списков рекомендаций
-      - ID дубликатов
-
-   ✅ ПОЛНАЯ СОВМЕСТИМОСТЬ: Все элементы теперь корректно работают
-   как в светлой, так и в темной теме!
-   ======================================== */

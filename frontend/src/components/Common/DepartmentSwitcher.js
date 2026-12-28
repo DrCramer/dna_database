@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import UiIcon from './UiIcon';
 import { useAuth } from '../../contexts/AuthContext';
 
 const DepartmentSwitcher = () => {
@@ -24,15 +25,18 @@ const DepartmentSwitcher = () => {
 
     const handleEscape = (event) => {
       if (event.key === 'Escape') {
+        switcherRef.current?.querySelector('button')?.focus();
         setIsOpen(false);
       }
     };
 
-    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
+    document.addEventListener('focusin', handleClickOutside);
     document.addEventListener('keydown', handleEscape);
 
     return () => {
-      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('pointerdown', handleClickOutside);
+      document.removeEventListener('focusin', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
   }, [isOpen]);
@@ -47,7 +51,7 @@ const DepartmentSwitcher = () => {
       className={`department-switcher ${isOpen ? 'is-open' : ''}`}
       aria-label="Выбор активного отдела"
     >
-      <span className="department-switcher__icon">🏛️</span>
+      <UiIcon name="building" className="department-switcher__icon" />
       <button
         type="button"
         className="department-switcher__trigger"

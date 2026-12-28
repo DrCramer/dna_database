@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import { informativeAlleles } from '../../../../src/utils/alleleTokens';
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -27,7 +28,11 @@ const BUFFER_SIZE = 5;
  */
 const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
   const fieldLabel = useProfileFieldLabel();
-  const { activeDepartment } = useAuth();
+  const { activeDepartment, hasRole } = useAuth();
+  const canSelectTask = hasRole('user_analyst') && !hasRole('department_head');
+  const taskHint = canSelectTask
+    ? 'Чтобы увидеть профили, выберите активную задачу на главной странице.'
+    : 'Для анализа нужна активная задача. Проверьте её статус в списке задач.';
   const isGenetic = resolveProfileImportFormat(activeDepartment) === 'genetic';
   // Номер экспертизы не идентифицирует отдельный genetic-объект.
   const sameProfile = (a, b) => {
@@ -449,7 +454,6 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
 
       // Проверка наличия активной задачи
       if (!selectedActiveTask) {
-        setError('Выберите активную задачу для загрузки профилей');
         setProfiles([]);
         return;
       }
@@ -463,7 +467,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
 
       // Проверка статуса ответа
       if (response.status === 401) {
-        setError('❌ Unauthorized - Токен авторизации истек или недействителен. Пожалуйста, войдите в систему заново.');
+        setError('Сеанс завершён. Войдите в систему заново.');
         // Очистка токена и перенаправление на логин
         localStorage.removeItem('token');
         localStorage.removeItem('user');
@@ -698,7 +702,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
   const performMassSearch = async (mode = searchMode) => {
     // Проверка наличия активной задачи
     if (!selectedActiveTask) {
-      setError('Выберите активную задачу на главной странице перед началом анализа');
+      setError(taskHint);
       return;
     }
 
@@ -839,7 +843,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
    */
   const performDepartmentTasksSearch = async () => {
     if (!selectedActiveTask) {
-      setError('Выберите активную задачу');
+      setError(taskHint);
       return;
     }
 
@@ -987,7 +991,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
    */
   const performContaminationSearch = async () => {
     if (!selectedActiveTask) {
-      setError('Выберите активную задачу на главной странице перед началом анализа');
+      setError(taskHint);
       return;
     }
 
@@ -1072,7 +1076,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
    */
   const performFullSearch = async () => {
     if (!selectedActiveTask) {
-      alert('Выберите активную задачу на главной странице перед началом анализа');
+      setError(taskHint);
       return;
     }
 
@@ -2035,13 +2039,6 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
     // Получаем ссылку на панель для прокрутки
     const panelElement = document.querySelector('.input-panel');
 
-    // Добавляем класс анимации
-    if (panelElement) {
-      panelElement.classList.add('auto-collapsing');
-      setTimeout(() => {
-        panelElement.classList.remove('auto-collapsing');
-      }, 600);
-    }
 
     // Автоматически сворачиваем эталонный профиль для удобства
     setIsReferencePanelCollapsed(true);
@@ -2377,27 +2374,22 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
 
       {/* Панель ввода эталонных значений */}
       <div className={`input-panel ${isReferencePanelCollapsed ? 'collapsed' : ''}`}>
-        <div
-          className="panel-header clickable"
-          onClick={() => setIsReferencePanelCollapsed(!isReferencePanelCollapsed)}
-          title={isReferencePanelCollapsed ? 'Нажмите для разворачивания' : 'Нажмите для сворачивания'}
-        >
-          <div className="panel-title">
-            <span className={`collapse-icon ${isReferencePanelCollapsed ? 'collapsed' : ''}`}>
-              ▼
-            </span>
-            <h3>Эталонный профиль</h3>
-          </div>
-          <div className="panel-actions" onClick={(e) => e.stopPropagation()}>
-            <button onClick={clearFields} className="btn-small btn btn-secondary btn-sm">Очистить</button>
-          </div>
+        <div className="panel-header">
+          <h2>
+            <button type="button" className="panel-title" aria-expanded={!isReferencePanelCollapsed}
+              aria-controls="reference-panel" onClick={() => setIsReferencePanelCollapsed(!isReferencePanelCollapsed)}>
+              <UiIcon name="chevron" className={isReferencePanelCollapsed ? 'collapse-icon collapsed' : 'collapse-icon'} />
+              Эталонный профиль
+            </button>
+          </h2>
+          <button onClick={clearFields} className="btn btn-secondary btn-sm">Очистить</button>
         </div>
 
-        <div className={`panel-content ${isReferencePanelCollapsed ? 'collapsed' : ''}`}>
+        <div className="panel-content" id="reference-panel" hidden={isReferencePanelCollapsed}>
           <div className="reference-profile-picker">
             <div className="info-field">
-              <label>Выбор эталонного объекта</label>
-              <select
+              <label htmlFor="reference-profile">Выбор эталонного объекта</label>
+              <select id="reference-profile"
                 value={selectedProfile?.id || ''}
                 onChange={(e) => {
                   const nextProfile = profiles.find((profile) => profile.id === e.target.value);
@@ -2467,6 +2459,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
                 </label>
                 <input
                   type="text"
+                  aria-label={`Аллели ${locus}`}
                   value={referenceValues.loci[locus] || ''}
                   onChange={(e) => handleLocusChange(locus, e.target.value)}
                   placeholder="12,13"
@@ -2487,7 +2480,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
               className="btn btn-secondary btn-sm"
               title="Вернуть исходный порядок всех колонок"
             >
-              🔄 Сбросить порядок колонок
+              Сбросить порядок колонок
             </button>
           </div>
         </div>
@@ -2498,28 +2491,28 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
         <button
           onClick={performSearch}
           disabled={searching}
-          className="btn btn-primary search-action-button search-action-button-primary"
+          className="btn btn-secondary"
         >
           {searching ? 'Поиск...' : 'Поиск'}
         </button>
         <button
           onClick={performTaskSearch}
           disabled={searching}
-          className="btn btn-primary search-action-button"
+          className="btn btn-secondary"
         >
           Искать внутри задачи
         </button>
         <button
           onClick={performMasterArraySearch}
           disabled={searching}
-          className="btn btn-primary search-action-button"
+          className="btn btn-secondary"
         >
-          Искать в мастер массиве
+          Искать в мастер-массиве
         </button>
         <button
           onClick={performDepartmentTasksSearch}
           disabled={searching}
-          className="btn btn-primary search-action-button"
+          className="btn btn-secondary"
           title="Поиск дубликатов в активных задачах других пользователей отдела"
         >
           Искать в задачах отдела
@@ -2529,7 +2522,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
             <button
               onClick={performContaminationSearch}
               disabled={searching}
-              className="btn btn-warning action-split-main search-action-button search-action-button-warning"
+              className="btn btn-secondary action-split-main"
               title="Поиск контаминаций сотрудников (алгоритм v4.0)"
             >
               {searching ? 'Контаминация...' : 'Поиск контаминаций'}
@@ -2539,18 +2532,18 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
                 e.stopPropagation();
                 setShowContaminationSettings(true);
               }}
-              className="btn btn-warning action-split-toggle"
-              title="Настройки алгоритма контаминации"
+              className="btn btn-secondary action-split-toggle"
+              title="Настройки алгоритма контаминации" aria-label="Настройки алгоритма контаминации"
             >
-              ⚙
+              <UiIcon name="settings" />
             </button>
           </div>
         </div>
         <button
           onClick={performFullSearch}
           disabled={searching}
-          className="btn btn-primary btn-full-search search-action-button search-action-button-full"
-          title="Полный поиск: дубликаты + мастер массив + контаминация"
+          className="btn btn-primary btn-full-search"
+          title="Полный поиск: дубликаты + мастер-массив + контаминация"
         >
           {searching ? 'Полный поиск...' : 'Полный поиск'}
         </button>
@@ -2560,7 +2553,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
             e.stopPropagation();
             setShowSettings(true);
           }}
-          className="btn btn-secondary search-action-button search-action-button-secondary"
+          className="btn btn-secondary"
           title="Настройки параметров поиска"
         >
           Настройки поиска
@@ -2568,39 +2561,44 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
       </div>
 
       {/* Ошибки */}
-      {error && (
-        <div className="error-message">
-          ❌ {error}
+      {(error || !selectedActiveTask) && (
+        <div className={`alert analysis-message ${error ? 'alert-error' : 'alert-info'}`} role={error ? 'alert' : 'status'}>
+          <span>{error || taskHint}</span>
+          {!selectedActiveTask && (
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigate(canSelectTask ? '/dashboard' : '/tasks')}>
+              {canSelectTask ? 'Выбрать задачу' : 'Открыть задачи'}
+            </button>
+          )}
         </div>
       )}
 
       {/* Вкладки */}
       <div className="tabs analysis-tabs-shell">
-        <div className="analysis-tabs-list">
+        <div className="analysis-tabs-list" role="group" aria-label="Разделы анализа">
           <button
             className={`tab ${activeTab === 'data' ? 'active' : ''}`}
-            onClick={() => setActiveTab('data')}
+            aria-pressed={activeTab === 'data'} onClick={() => setActiveTab('data')}
           >
-            📊 Данные из БД ({filteredProfiles.length})
+            Данные из БД ({filteredProfiles.length})
           </button>
           <button
             className={`tab ${activeTab === 'results' ? 'active' : ''}`}
-            onClick={() => setActiveTab('results')}
+            aria-pressed={activeTab === 'results'} onClick={() => setActiveTab('results')}
           >
-            ✅ Результаты сравнения ({searchResults.length})
+            Результаты сравнения ({searchResults.length})
           </button>
           <button
             className={`tab ${activeTab === 'contamination-details' ? 'active' : ''}`}
-            onClick={() => setActiveTab('contamination-details')}
+            aria-pressed={activeTab === 'contamination-details'} onClick={() => setActiveTab('contamination-details')}
             hidden={!contaminationDetails}
           >
-            🔬 Детали контаминации
+            Детали контаминации
           </button>
           <button
             className={`tab ${activeTab === 'history' ? 'active' : ''}`}
-            onClick={() => setActiveTab('history')}
+            aria-pressed={activeTab === 'history'} onClick={() => setActiveTab('history')}
           >
-            📜 История ({searchHistory.length})
+            История ({searchHistory.length})
           </button>
         </div>
 
@@ -2608,48 +2606,46 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
         {activeTab === 'data' && (
           <div className="analysis-tab-filters">
             {/* Чекбокс: Только с комментариями */}
-            <button
+            <label
               className={`tab tab-filter ${showOnlyWithComments ? 'active' : ''}`}
-              onClick={() => setShowOnlyWithComments(!showOnlyWithComments)}
               title="Показать только профили с комментариями"
             >
               <input
                 type="checkbox"
                 checked={showOnlyWithComments}
-                onChange={() => {}}
+                onChange={event => setShowOnlyWithComments(event.target.checked)}
                 className="tab-filter-checkbox"
               />
               <span className="tab-filter-label">
-                💬 С комментариями
+                С комментариями
                 {showOnlyWithComments && withCommentsCount > 0 && (
                   <span className="tab-filter-count">
                     ({withCommentsCount})
                   </span>
                 )}
               </span>
-            </button>
+            </label>
 
             {/* Чекбокс: Скрыть деактивированные */}
-            <button
+            <label
               className={`tab tab-filter ${hideDeactivated ? 'active' : ''}`}
-              onClick={() => setHideDeactivated(!hideDeactivated)}
               title="Скрыть деактивированные профили"
             >
               <input
                 type="checkbox"
                 checked={hideDeactivated}
-                onChange={() => {}}
+                onChange={event => setHideDeactivated(event.target.checked)}
                 className="tab-filter-checkbox"
               />
               <span className="tab-filter-label">
-                🚫 Скрыть деактивированные
+                Скрыть деактивированные
                 {hideDeactivated && deactivatedCount > 0 && (
                   <span className="tab-filter-count">
                     ({deactivatedCount})
                   </span>
                 )}
               </span>
-            </button>
+            </label>
           </div>
         )}
       </div>
@@ -3400,13 +3396,6 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
                                       // Автоматически сворачиваем эталонный профиль для удобства
                                       const panelElement = document.querySelector('.input-panel');
 
-                                      // Добавляем класс анимации
-                                      if (panelElement) {
-                                        panelElement.classList.add('auto-collapsing');
-                                        setTimeout(() => {
-                                          panelElement.classList.remove('auto-collapsing');
-                                        }, 600);
-                                      }
 
                                       // Сворачиваем панель
                                       setIsReferencePanelCollapsed(true);
@@ -4788,7 +4777,7 @@ const GenotypeAnalysisPage = ({ onNavigate, selectedActiveTask }) => {
               </div>
               {contaminationStats.contaminationCases > 0 && (
                 <div className="analysis-notice warning">
-                  ?? Результаты добавлены во вкладки "История" и "?? Детали контаминации"
+                  Результаты добавлены во вкладки «История» и «Детали контаминации».
                 </div>
               )}
               {contaminationStats.contaminationCases === 0 && (

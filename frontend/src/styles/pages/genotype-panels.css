@@ -13,3 +13,12 @@
 :where(.panels-page) .panels-add label { grid-column: 1 / -1; }
 
 :where(.panels-page) > .page-header { margin-bottom: 0; }
+
+.panels-page { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.panels-page .panels-editor { min-width: 0; }
+.panels-page .panels-editor h2 { font-size: var(--font-size-xl); }
+.panels-page .panels-editor h3 { font-size: var(--font-size-lg); margin-top: var(--space-5); }
+@media (max-width: 600px) {
+  .panels-page .panels-editor { padding: var(--space-4); }
+  .panels-page .panels-add { grid-template-columns: minmax(0, 1fr); }
+}

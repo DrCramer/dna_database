@@ -18,15 +18,15 @@
 }
 
 :where(.staff-profiles-page) .upload-status.success {
-  background: rgba(144, 238, 144, 0.2);
-  color: #2d7a2d;
-  border: 1px solid #90EE90;
+  background: var(--status-success-bg);
+  color: var(--status-success);
+  border: 1px solid currentColor;
 }
 
 :where(.staff-profiles-page) .upload-status.error {
-  background: rgba(255, 99, 71, 0.2);
-  color: #d32f2f;
-  border: 1px solid #ff6347;
+  background: var(--status-danger-bg);
+  color: var(--status-danger);
+  border: 1px solid currentColor;
 }
 
 :where(.staff-profiles-page) .upload-hint {
@@ -595,20 +595,20 @@
 }
 :where(.staff-profiles-page) .empty-state {
   text-align: center;
-  padding: 2.75rem var(--space-6);
-  color: var(--text-secondary);
-  border: 1px dashed var(--border-color);
+  padding: var(--space-6);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
-  background: var(--bg-card);
-  box-shadow: var(--shadow-card);
+  background: var(--surface-card);
 }
 :where(.staff-profiles-page) .empty-state p:first-child {
-  font-size: 1.35rem;
-  margin-bottom: 0.6rem;
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  margin: 0 0 var(--space-2);
 }
 :where(.staff-profiles-page) .empty-hint {
-  color: var(--text-muted);
-  font-size: 0.98rem;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  margin: 0;
 }
 @media (max-width: 768px) {
 
@@ -708,8 +708,6 @@
   margin-right: var(--space-1);
 }
 
-.staff-workspace-notice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-5); padding: var(--space-5); border: 1px solid var(--border-default); border-radius: var(--radius-lg); background: var(--surface-card); }
-.staff-workspace-notice p { margin: 0; color: var(--text-secondary); flex: 1 1 240px; }
 .staff-profile-dialog { width: min(var(--modal-width-lg), calc(100vw - 32px)); margin: auto; padding: 0; }
 .staff-profile-dialog:not([open]) { display: none; }
 .staff-profile-dialog::backdrop { background: var(--surface-overlay); backdrop-filter: blur(6px); }

@@ -32,7 +32,9 @@ export default function MigrationExportPage() {
       signal: controller.signal
     }).then(async r => {
       const b = await r.json();
-      if (!r.ok) throw Error(b.message);
+      if (!r.ok || !Array.isArray(b?.groups)) {
+        throw Error(b?.message || 'Не удалось получить список источников. Обновите страницу и повторите попытку.');
+      }
       return b;
     }).then(b => {
       setOptions(b);

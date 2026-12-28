@@ -163,28 +163,6 @@
   color: var(--text-primary);
 }
 
-:where(.user-management) .user-details-overlay {
-  z-index: 1000;
-}
-
-:where(.user-management) .user-details-modal {
-  overflow: auto;
-  padding: var(--space-8);
-}
-
-:where(.user-management) .user-details-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-4);
-  margin-bottom: var(--space-5);
-}
-
-:where(.user-management) .user-details-header h3 {
-  margin: 0;
-  color: var(--text-primary);
-}
-
 :where(.user-management) .user-sessions-list {
   max-height: 200px;
   overflow: auto;
@@ -258,7 +236,7 @@
 }
 
 :where(.user-management) .form-hint {
-  font-size: 11px;
+  font-size: var(--font-size-xs);
   color: var(--text-muted);
   margin-top: var(--space-1);
 }
@@ -408,21 +386,16 @@
 }
 
 :where(.user-management) .role-admin {
-  color: var(--color-danger);
-  border-color: color-mix(in srgb, var(--color-danger) 24%, var(--border-color));
-  background: color-mix(in srgb, var(--color-danger) 10%, var(--bg-secondary));
+  color: var(--text-link);
+  border-color: var(--alert-info-border);
+  background: var(--status-info-bg);
 }
 
-:where(.user-management) .role-manager {
-  color: var(--color-warning);
-  border-color: color-mix(in srgb, var(--color-warning) 28%, var(--border-color));
-  background: color-mix(in srgb, var(--color-warning) 10%, var(--bg-secondary));
-}
-
+:where(.user-management) .role-manager,
 :where(.user-management) .role-expert {
-  color: var(--color-success);
-  border-color: color-mix(in srgb, var(--color-success) 24%, var(--border-color));
-  background: color-mix(in srgb, var(--color-success) 10%, var(--bg-secondary));
+  color: var(--text-secondary);
+  border-color: var(--border-default);
+  background: var(--surface-muted);
 }
 
 :where(.user-management) .last-login {
@@ -438,7 +411,7 @@
   }
 
   .user-management-filters {
-    flex-direction: column;
+    flex-direction: row;
     gap: var(--space-2);
   }
 
@@ -459,10 +432,6 @@
     overflow-x: auto;
   }
 
-  :where(.user-management) .user-actions {
-    flex-direction: column;
-    gap: 2px;
-  }
 }
 
 /* Создание и редактирование пользователя: единая форма для обеих тем. */
@@ -485,7 +454,6 @@
 }
 :where(.user-management) .user-editor-header h2 { margin: 4px 0 8px; font-size: 24px; }
 :where(.user-management) .user-editor-header p { margin: 0; color: var(--text-secondary); }
-:where(.user-management) .user-editor-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 :where(.user-management) .user-editor-form { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 :where(.user-management) .user-editor-body { overflow-y: auto; padding: 24px 28px; min-height: 0; }
 :where(.user-management) .user-editor-section { min-width: 0; border: 0; padding: 0; margin: 0 0 28px; }
@@ -504,7 +472,7 @@
 :where(.user-management) .user-editor-departments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
 :where(.user-management) .user-editor-department { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: 10px; cursor: pointer; }
 :where(.user-management) .user-editor-department.is-selected { border-color: var(--brand-primary); background: var(--surface-muted); }
-:where(.user-management) .user-editor-department small { margin-left: auto; color: var(--text-secondary); font-size: 11px; }
+:where(.user-management) .user-editor-department small { margin-left: auto; color: var(--text-secondary); font-size: var(--font-size-xs); }
 :where(.user-management) .user-editor-permission { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 12px; padding: 16px; background: var(--surface-muted); border-radius: 10px; cursor: pointer; }
 :where(.user-management) .user-editor-permission input { margin-top: 4px; }
 :where(.user-management) .user-editor-permission strong { display: block; font-size: 14px; }
@@ -521,4 +489,17 @@
   :where(.user-management) .user-editor-body { padding: 18px; }
   :where(.user-management) .user-editor-footer { padding: 14px 18px; align-items: stretch; flex-direction: column; gap: 8px; }
   :where(.user-management) .user-editor-footer > div { justify-content: flex-end; }
+}
+
+.user-lookup { display: flex; gap: var(--space-2); flex: 1 1 300px; max-width: 440px; min-width: 0; }
+.user-management .user-actions { flex-direction: row; flex-wrap: nowrap; justify-content: flex-start; gap: var(--space-1); }
+.user-management .user-pagination,
+.user-management .user-editor-footer > div { flex-wrap: wrap; }
+.user-management .user-details-section p { margin: 0 0 var(--space-2); }
+.user-management .user-editor-grid .form-group { margin-bottom: 0; }
+.user-management .user-editor-body :is(.user-editor-role, .user-editor-department) { overflow-wrap: anywhere; }
+@media (max-width: 768px) {
+  .user-lookup { max-width: none; flex: auto; }
+  .user-management .user-management-filters .btn { flex: 1 1 auto; }
+  .user-management .user-editor-footer .btn { flex: 1 1 auto; }
 }

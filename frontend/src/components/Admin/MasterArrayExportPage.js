@@ -88,7 +88,7 @@ export default function MasterArrayExportPage() {
       : preview?.needsReview > 0 && !confirmed
         ? 'Подтвердите исключение проблемных записей — после этого кнопка выгрузки станет доступна.' : '';
   return <div className="master-export-page">
-    <header className="page-header"><div><h1 className="page-title">Экспорт мастер-массива</h1><p>Активные профили в формате штатной загрузки. Данные мастер-массива не изменяются.</p></div>
+    <header className="page-header"><div className="page-title-section"><h1 className="page-title">Экспорт мастер-массива</h1><p className="page-subtitle">Активные профили в формате штатной загрузки. Данные мастер-массива не изменяются.</p></div>
       {canImport && <div className="header-actions"><a className="btn btn-secondary" href="/upload">Загрузить XLSX</a></div>}
     </header>
     {canImport && <p className="master-export-hint">Для публикации из Excel загрузите файл в личный массив, выполните полный поиск и отправьте объекты на подтверждение.</p>}
@@ -96,9 +96,9 @@ export default function MasterArrayExportPage() {
     {loading ? <p role="status">Загрузка доступных массивов…</p> : !arrays.length ? <div className="alert alert-info">Нет доступных активных мастер-массивов.</div> : <>
       <section className="card master-export-card"><h2>Источник и настройки</h2>
         <div className="master-export-fields">
-          <label>Организация<select className="form-input" value={selected?.organization_id || ''} disabled={!!busy} onChange={event => setArrayId(arrays.find(array => array.organization_id === event.target.value)?.id || '')}>{organizations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-          <label>Отделение<select className="form-input" value={selected?.department_id ?? ''} disabled={!!busy} onChange={event => setArrayId(organizationArrays.find(array => (array.department_id ?? '') === event.target.value)?.id || '')}>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
-          <label>Мастер-массив<select className="form-input" value={arrayId} disabled={!!busy} onChange={event => setArrayId(event.target.value)}>{organizationArrays.filter(array => array.department_id === selected?.department_id).map(array => <option key={array.id} value={array.id}>{array.name} · активных: {array.active_profiles}</option>)}</select></label>
+          <label>Организация<select className="form-select" value={selected?.organization_id || ''} disabled={!!busy} onChange={event => setArrayId(arrays.find(array => array.organization_id === event.target.value)?.id || '')}>{organizations.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label>Отделение<select className="form-select" value={selected?.department_id ?? ''} disabled={!!busy} onChange={event => setArrayId(organizationArrays.find(array => (array.department_id ?? '') === event.target.value)?.id || '')}>{departments.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+          <label>Мастер-массив<select className="form-select" value={arrayId} disabled={!!busy} onChange={event => setArrayId(event.target.value)}>{organizationArrays.filter(array => array.department_id === selected?.department_id).map(array => <option key={array.id} value={array.id}>{array.name} · активных: {array.active_profiles}</option>)}</select></label>
         </div>
         <p className="master-export-hint">Активных профилей в массиве: <strong>{selected?.active_profiles ?? 0}</strong>.</p>
         <fieldset className="master-export-scope"><legend>Объём</legend><label><input type="radio" name="master-export-scope" checked={scope === 'all'} disabled={!!busy} onChange={() => setScope('all')} />Все активные</label><label><input type="radio" name="master-export-scope" checked={scope === 'filtered'} disabled={!!busy} onChange={() => setScope('filtered')} />По фильтрам</label></fieldset>

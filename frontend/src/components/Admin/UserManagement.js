@@ -1,3 +1,4 @@
+import ManagementDialog from './ManagementDialog';
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
 import UiIcon from '../Common/UiIcon';
 import UserForm from './UserForm';
@@ -228,13 +229,7 @@ const UserManagement = ({ onBack }) => {
     }, [user.id]);
 
     return (
-      <div className="modal-overlay user-details-overlay">
-        <div className="user-details-modal modal-content modal-md">
-          <div className="user-details-header">
-            <h3>Детали пользователя</h3>
-            <button onClick={onClose} className="user-details-close" aria-label="Закрыть">×</button>
-          </div>
-
+      <ManagementDialog title="Данные пользователя" onClose={onClose}>
           <div className="user-details-section">
             <h4>Основная информация</h4>
             <p><strong>Фамилия И.О.:</strong> {getUserDisplayName(user)}</p>
@@ -271,15 +266,14 @@ const UserManagement = ({ onBack }) => {
               <p className="user-details-empty">Нет активных сессий</p>
             )}
           </div>
-        </div>
-      </div>
+      </ManagementDialog>
     );
   };
 
   if (loading) {
     return (
-      <div className="user-loading-state">
-        <p>Загрузка пользователей...</p>
+      <div className="organization-loading" role="status">
+        <p>Загрузка пользователей…</p>
       </div>
     );
   }
@@ -305,10 +299,20 @@ const UserManagement = ({ onBack }) => {
       </div>
 
       {/* Панель управления */}
-      <div className="user-management-controls departments-controls header-actions">
-        <div className="user-management-filters">
+      <div className="user-management-controls">
+        <form className="user-lookup" role="search" onSubmit={event => {
+          event.preventDefault();
+          setCurrentPage(1);
+          setSearchTerm(event.currentTarget.elements.query.value.trim());
+        }}>
+          <input type="search" className="form-input" maxLength={200} name="query" defaultValue={searchTerm} placeholder="Фамилия, логин или почта" aria-label="Поиск пользователей" />
+          <button className="btn btn-secondary btn-icon" type="submit" aria-label="Найти пользователя" title="Найти пользователя"><UiIcon name="search" /></button>
+          {searchTerm && <button className="btn btn-ghost btn-icon" type="button" aria-label="Сбросить поиск" title="Сбросить поиск" onClick={() => { setCurrentPage(1); setSearchTerm(''); }}><UiIcon name="close" /></button>}
+        </form>
+        <div className="user-management-filters" role="group" aria-label="Фильтр по роли">
           <button
             className={`role-filter btn btn-secondary ${!roleFilter ? 'active' : ''}`}
+            aria-pressed={!roleFilter}
             onClick={() => { setRoleFilter(''); setCurrentPage(1); }}
           >
             Все роли
@@ -317,6 +321,7 @@ const UserManagement = ({ onBack }) => {
             <button
               key={role.value}
               className={`role-filter btn btn-secondary ${roleFilter === role.value ? 'active' : ''}`}
+              aria-pressed={roleFilter === role.value}
               onClick={() => { setRoleFilter(role.value); setCurrentPage(1); }}
             >
               {role.label}
@@ -328,7 +333,7 @@ const UserManagement = ({ onBack }) => {
           onClick={() => setShowCreateForm(true)}
           className="create-department-btn create-user-btn btn btn-primary"
         >
-          <span>+</span>
+          <UiIcon name="plus" />
           <span>Создать пользователя</span>
         </button>
       </div>
@@ -336,7 +341,7 @@ const UserManagement = ({ onBack }) => {
       {/* Ошибка */}
       {notice && <div className="user-save-notice" role="status">{notice}</div>}
       {error && (
-        <div className="user-error-banner organization-alert">
+        <div className="alert alert-error organization-alert" role="alert">
           {error}
         </div>
       )}
@@ -393,14 +398,14 @@ const UserManagement = ({ onBack }) => {
                     <button
                       onClick={() => setShowUserDetails(user)}
                       className="user-action-btn department-action-btn department-action-view user-action-view btn btn-secondary btn-icon btn-sm"
-                      title="Просмотр"
+                      title="Просмотр" aria-label={'Просмотр · ' + getUserDisplayName(user)}
                     >
                       <UiIcon name="eye" />
                     </button>
                     <button
                       onClick={() => setEditingUser(user)}
                       className="user-action-btn department-action-btn department-action-edit user-action-edit btn btn-secondary btn-icon btn-sm"
-                      title="Редактировать"
+                      title="Редактировать" aria-label={'Редактировать · ' + getUserDisplayName(user)}
                     >
                       <UiIcon name="edit" />
                     </button>
@@ -416,7 +421,7 @@ const UserManagement = ({ onBack }) => {
                     <button
                       onClick={() => handleResetPassword(user.id)}
                       className="user-action-btn department-action-btn department-action-settings user-action-reset btn btn-secondary btn-icon btn-sm"
-                      title="Сбросить пароль"
+                      title="Сбросить пароль" aria-label={'Сбросить пароль · ' + getUserDisplayName(user)}
                     >
                       <UiIcon name="key" />
                     </button>
@@ -424,7 +429,7 @@ const UserManagement = ({ onBack }) => {
                       <button
                         onClick={() => handleDeactivateUser(user.id)}
                         className="user-action-btn department-action-btn department-action-delete user-action-deactivate btn btn-secondary btn-icon btn-sm btn-outline-danger"
-                        title="Деактивировать"
+                        title="Деактивировать" aria-label={'Деактивировать · ' + getUserDisplayName(user)}
                       >
                         <UiIcon name="block" />
                       </button>
@@ -451,7 +456,7 @@ const UserManagement = ({ onBack }) => {
             disabled={currentPage === 1}
             className="user-pagination-btn btn btn-secondary"
           >
-            ← Предыдущая
+            Назад
           </button>
 
           <span className="page-info">
@@ -463,7 +468,7 @@ const UserManagement = ({ onBack }) => {
             disabled={currentPage === totalPages}
             className="user-pagination-btn btn btn-secondary"
           >
-            Следующая →
+            Далее
           </button>
         </div>
       )}

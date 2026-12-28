@@ -1,81 +1,20 @@
 import UiIcon from '../Common/UiIcon';
 import React, { useEffect, useState } from 'react';
 
-const LoginPage = ({
-  onNavigate,
-  setShowTransition,
-  setTransitionStatus,
-  user,
-  login,
-  error,
-  clearError
-}) => {
-  const [credentials, setCredentials] = useState({
-    username: '',
-    password: ''
-  });
-  const [isLoading, setIsLoading] = useState(false);
-  const [isAuthenticating, setIsAuthenticating] = useState(false);
-  const [allowRedirect, setAllowRedirect] = useState(false);
+const LoginPage = ({ login, error, clearError, loading }) => {
+  const [credentials, setCredentials] = useState({ username: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
 
-  useEffect(() => {
-    if (user && allowRedirect) {
-      onNavigate('/dashboard');
-    }
-  }, [user, allowRedirect, onNavigate]);
+  useEffect(() => { clearError(); }, [clearError]);
 
-  useEffect(() => {
-    clearError();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleSubmit = async (event) => {
+  const handleSubmit = async event => {
     event.preventDefault();
-    event.stopPropagation();
-
-    if (isLoading) {
-      return;
-    }
-
-    setIsLoading(true);
-    setAllowRedirect(false);
-
-    const timeoutIds = [];
-
+    if (loading) return;
     try {
       await login(credentials.username, credentials.password);
-      setIsAuthenticating(true);
-
-      const loginContainer = document.querySelector('.helix-login-panel');
-      if (loginContainer) {
-        loginContainer.classList.add('fade-out');
-      }
-
-      timeoutIds.push(setTimeout(() => {
-        setShowTransition(true);
-      }, 200));
-
-      timeoutIds.push(setTimeout(() => {
-        setTransitionStatus('Доступ подтвержден. Подготавливаем рабочую область...');
-      }, 1200));
-
-      timeoutIds.push(setTimeout(() => {
-        setShowTransition(false);
-        setAllowRedirect(true);
-      }, 2500));
-    } catch (requestError) {
-      console.error('Ошибка входа:', requestError);
-
-      timeoutIds.forEach((id) => clearTimeout(id));
-
-      const loginContainer = document.querySelector('.helix-login-panel');
-      if (loginContainer) {
-        loginContainer.classList.remove('fade-out');
-      }
-
-      setIsAuthenticating(false);
-      setAllowRedirect(false);
-      setIsLoading(false);
+    } catch {
+      // AuthContext supplies the error shown alongside the form.
+      setShowPassword(false);
     }
   };
 
@@ -87,69 +26,20 @@ const LoginPage = ({
     }));
   };
 
-  if (user) {
-    return null;
-  }
-
   return (
-    <div className="helix-login-page">
-      <div className="helix-glow helix-glow-primary" />
-      <div className="helix-glow helix-glow-secondary" />
-
+    <main className="helix-login-page">
       <div className="helix-login-layout">
         <section className="helix-login-aside">
-          <div className="helix-brand-badge">Система судебно-генетического анализа</div>
-          <h1 className="helix-aside-title">Работа с ДНК-профилями</h1>
-
-          <div className="helix-feature-list">
-            <div className="helix-feature-item">
-              <span className="helix-feature-icon"><UiIcon name="upload" /></span>
-              <div>
-                <strong>Импорт профилей</strong>
-                <p>Загрузка из Excel и GeneMapper TXT с проверкой данных перед импортом.</p>
-              </div>
-            </div>
-            <div className="helix-feature-item">
-              <span className="helix-feature-icon"><UiIcon name="grid" /></span>
-              <div>
-                <strong>Личный массив</strong>
-                <p>Профили и результаты их проверки в разделе «Мои генотипы».</p>
-              </div>
-            </div>
-            <div className="helix-feature-item">
-              <span className="helix-feature-icon"><UiIcon name="search" /></span>
-              <div>
-                <strong>Сравнение генотипов</strong>
-                <p>Поиск дубликатов в личном и мастер-массивах, проверка на контаминацию сотрудниками.</p>
-              </div>
-            </div>
-          </div>
+          <div className="helix-branding"><UiIcon name="dna" className="brand-mark" />ДНК Эксперт</div>
+          <h1 className="helix-aside-title">Система судебно-генетического анализа</h1>
+          <p>Загружайте ДНК-профили из Excel и GeneMapper TXT, сверяйте их с мастер-массивом и проверяйте совпадения с профилями сотрудников.</p>
         </section>
 
-        <section className="helix-login-panel">
-          <div className="helix-branding">
-            <div className="helix-logo-wrapper">
-              <div className="hm-loader-container hm-loader-medium">
-                <div className="dna-loader">
-                  <div className="dna-row row-1"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-2"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-3"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-4"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-5"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-6"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-7"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                  <div className="dna-row row-8"><div className="dna-line" /><div className="dot dot-left" /><div className="dot dot-right" /></div>
-                </div>
-              </div>
-            </div>
-
-            <h2 className="helix-title">ДНК Эксперт</h2>
-            <p className="helix-subtitle">Вход в аналитическую систему</p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="helix-form">
+        <section className="helix-login-panel" aria-labelledby="login-title">
+          <h2 id="login-title">Вход в систему</h2>
+          <form onSubmit={handleSubmit} className="helix-form" aria-busy={loading}>
             {error && (
-              <div className="helix-error">
+              <div className="helix-error" role="alert">
                 <svg className="helix-error-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="12" r="10" />
                   <line x1="12" y1="8" x2="12" y2="12" />
@@ -169,13 +59,13 @@ const LoginPage = ({
                 <input
                   id="username"
                   type="text"
-                  name="username"
+                  name="username" autoComplete="username"
                   value={credentials.username}
                   onChange={handleChange}
                   className="helix-input form-input form-input-lg"
                   placeholder="Введите имя пользователя"
                   required
-                  disabled={isLoading}
+                  disabled={loading}
                 />
               </div>
             </div>
@@ -190,18 +80,18 @@ const LoginPage = ({
                 <input
                   id="password"
                   type={showPassword ? 'text' : 'password'}
-                  name="password"
+                  name="password" autoComplete="current-password"
                   value={credentials.password}
                   onChange={handleChange}
                   className="helix-input form-input form-input-lg"
                   placeholder="Введите пароль"
                   required
-                  disabled={isLoading}
+                  disabled={loading}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="helix-password-toggle btn btn-ghost btn-icon-sm"
+                  className="helix-password-toggle btn btn-ghost btn-icon-sm" disabled={loading}
                   aria-label={showPassword ? 'Скрыть пароль' : 'Показать пароль'}
                 >
                   {showPassword ? (
@@ -219,8 +109,8 @@ const LoginPage = ({
               </div>
             </div>
 
-            <button type="submit" disabled={isLoading} className="helix-submit btn btn-primary btn-lg btn-block">
-              <span>{isAuthenticating ? 'Подготавливаем вход...' : 'Войти в систему'}</span>
+            <button type="submit" disabled={loading} className="helix-submit btn btn-primary btn-lg btn-block">
+              <span>{loading ? 'Выполняется вход…' : 'Войти в систему'}</span>
               <svg className="helix-submit-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
                 <polyline points="10 17 15 12 10 7" />
@@ -230,7 +120,7 @@ const LoginPage = ({
           </form>
         </section>
       </div>
-    </div>
+    </main>
   );
 };
 

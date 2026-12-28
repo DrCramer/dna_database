@@ -2,6 +2,12 @@ import React from 'react';
 
 // Decorative icons share one stroke, size and colour across the application.
 const paths = {
+  dna: 'M6 2c0 10 12 10 12 20M18 2c0 10-12 10-12 20M7 5h10M9 8h6M9 16h6M7 19h10',
+  shield: 'm12 2 9 4v6c0 5-9 10-9 10S3 17 3 12V6l9-4Zm-4 10 3 3 5-6',
+  left: 'm15 5-7 7 7 7',
+  right: 'm9 5 7 7-7 7',
+  open: 'M14 3h7v7m0-7L10 14M10 3H4a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1v-6',
+  alert: 'm12 3 10 18H2L12 3Zm0 5v6m0 3v1',
   home: 'm3 10 9-7 9 7v11h-6v-7H9v7H3V10Z',
   grid: 'M3 3h7v7H3V3Zm11 0h7v7h-7V3ZM3 14h7v7H3v-7Zm11 0h7v7h-7v-7Z',
   upload: 'M12 16V3m-5 5 5-5 5 5M4 15v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5',
@@ -10,6 +16,8 @@ const paths = {
   file: 'M14 2H5a1 1 0 0 0-1 1v18a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V8l-6-6Zm0 0v6h6M8 13h8m-8 4h5',
   archive: 'M3 3h18v5H3V3Zm2 5v13h14V8M9 12h6',
   calculator: 'M5 2h14v20H5V2Zm3 4h8v4H8V6Zm0 8h1m3 0h1m3 0h.1M8 18h1m3 0h1m3 0h.1',
+  comment: 'M21 5v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z',
+  commentFilled: 'M21 5v11a2 2 0 0 1-2 2H9l-6 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2ZM7 8h10M7 12h6',
   settings: 'M4 5h16M4 12h16M4 19h16M8 2v6m8 1v6m-7 1v6',
   users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm8-8a4 4 0 0 1 0 8m5 10v-2a4 4 0 0 0-3-3.87',
   building: 'M3 21V3h12v18M15 9h6v12M7 7h4M7 11h4M7 15h4M8 21v-2h2v2M2 21h20',

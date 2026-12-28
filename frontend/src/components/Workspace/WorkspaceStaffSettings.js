@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import React, { useEffect, useRef, useState } from 'react';
 import { staffSearchOptions } from '../../../../src/utils/staffSearchOptions';
 
@@ -33,7 +34,7 @@ export default function WorkspaceStaffSettings({ options, onSave, onClose }) {
   }
   return <dialog className="workspace-editor-dialog workspace-staff-settings-dialog" ref={dialog} aria-label="Настройки контаминации сотрудников" onCancel={e => { e.preventDefault(); if (!saving) onClose(); }}>
     <form onSubmit={submit}>
-      <div className="workspace-editor-header"><div><h2>Контаминация сотрудников</h2><p>Прежние алгоритмы и настройки поиска</p></div><button className="btn btn-ghost" type="button" disabled={saving} onClick={onClose} aria-label="Закрыть настройки контаминации">×</button></div>
+      <div className="workspace-editor-header"><div><h2>Контаминация сотрудников</h2></div><button className="workspace-icon-button" type="button" disabled={saving} onClick={onClose} aria-label="Закрыть настройки контаминации"><UiIcon name="close" /></button></div>
       <fieldset disabled={saving} className="workspace-editor-body workspace-staff-settings-fields">
         <label>Алгоритм контаминации<select className="form-select" value={value.useV5Algorithm ? 'v5' : value.useV4Algorithm ? 'v4' : 'v1.5'} onChange={e => setValue(current => ({ ...current, useV4Algorithm: e.target.value === 'v4', useV5Algorithm: e.target.value === 'v5' }))}><option value="v5">v5.0 — LCN и деградация</option><option value="v4">v4.0 — нормализация</option><option value="v1.5">v1.5 — реконструкция профиля</option></select></label>
         <div className="workspace-staff-settings-grid">
@@ -44,7 +45,7 @@ export default function WorkspaceStaffSettings({ options, onSave, onClose }) {
           {number('stutterThreshold', 'Порог stutter', 0, 1, 'any')}
         </div>
         <details><summary>Веса локусов и коэффициенты</summary>
-          <p>Параметры применяются выбранным алгоритмом так же, как на прежнем экране. В v4 пустой список весов означает вес 1 для каждого локуса. В v5 используются встроенные веса и коэффициенты.</p>
+          <p>В v4 пустой список весов означает вес 1 для каждого локуса. В v5 используются встроенные веса и коэффициенты.</p>
           <label>Веса локусов<textarea className="form-input" rows="4" placeholder="SE33=2.5" value={weights} onChange={e => setWeights(e.target.value)} /></label>
           <div className="workspace-staff-settings-grid">{Object.entries({ fullMatch: 'Полное совпадение', partialMatch: 'Частичное совпадение', penalty: 'Несовпадение', inclusiveDropout: 'Выпадение аллели', overInclusiveMix: 'Смесь' }).map(([key, label]) => <label key={key}>{label}<input className="form-input" type="number" min={key === 'penalty' ? -100 : 0} max="100" step="any" required value={value.matchCoefficients[key]} onChange={e => setValue(current => ({ ...current, matchCoefficients: { ...current.matchCoefficients, [key]: e.target.value === '' ? '' : Number(e.target.value) } }))} /></label>)}</div>
           <label>Исключённые локусы сотрудников<input className="form-input" value={ignored} onChange={e => setIgnored(e.target.value)} placeholder="Названия через запятую" /></label>

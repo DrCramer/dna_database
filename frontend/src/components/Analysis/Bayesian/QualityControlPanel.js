@@ -262,24 +262,12 @@ const QualityControlPanel = ({
 
     return (
         <div className="quality-control-panel">
-            <div className="panel-header">
-                <h2>Контроль качества образцов</h2>
-                <div className="panel-controls">
-                    <button
-                        className="help-button btn btn-secondary btn-icon"
-                        onClick={() => onShowHelp('quality-control')}
-                        title="Справка по контролю качества"
-                    >
-                        ❓
-                    </button>
-                </div>
-            </div>
-
             <div className="panel-content">
                 {/* Sample Selection Section */}
                 <section className="sample-selection-section">
-                    <h3>Выбор образца</h3>
+                    <h3><label htmlFor="bayesian-quality">Выбор образца</label></h3>
                     <SampleSelector
+                        inputId="bayesian-quality"
                         selectedSample={selectedSample}
                         onSampleSelect={handleSampleSelect}
                         disabled={isProcessing}

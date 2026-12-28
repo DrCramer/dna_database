@@ -6,6 +6,7 @@ import { formatDateRu } from '../../../../../src/utils/dateFormatter';
  * Requirements: 9.2 - Color coding for results (green/yellow/red/gray)
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useCallback } from 'react';
 
 const QualityResults = ({ results, onShowHelp }) => {
@@ -114,7 +115,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('pci')}
                             title="Справка по PCI"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -154,7 +155,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('heterozygosity')}
                             title="Справка по гетерозиготности"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -194,7 +195,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('degradation')}
                             title="Справка по деградации"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -236,7 +237,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('contamination')}
                             title="Справка по контаминации"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -283,7 +284,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('duplicates')}
                             title="Справка по дубликатам"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">
@@ -323,7 +324,7 @@ const QualityResults = ({ results, onShowHelp }) => {
                             onClick={() => onShowHelp('perspective')}
                             title="Справка по категориям"
                         >
-                            ❓
+                            <UiIcon name="help" />
                         </button>
                     </div>
                     <div className="card-content">

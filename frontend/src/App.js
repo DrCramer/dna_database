@@ -51,21 +51,10 @@ const pluralizeProfiles = (n) => {
 
 const getSelectedActiveTaskStorageKey = (departmentId) => `selectedActiveTaskId:${departmentId || 'default'}`;
 
-// Login Form Component - используем новый LoginPage
-const LoginForm = ({ onNavigate, setShowTransition, setTransitionStatus }) => {
-  const { user, login, error, clearError } = useAuth();
-
-  return (
-    <LoginPage
-      onNavigate={onNavigate}
-      setShowTransition={setShowTransition}
-      setTransitionStatus={setTransitionStatus}
-      user={user}
-      login={login}
-      error={error}
-      clearError={clearError}
-    />
-  );
+const LoginForm = () => {
+  const { user, login, error, clearError, loading } = useAuth();
+  if (user) return <Navigate to="/dashboard" replace />;
+  return <LoginPage login={login} error={error} clearError={clearError} loading={loading} />;
 };
 
 const LegacyGenotypePanels = () => {
@@ -76,7 +65,7 @@ const LegacyGenotypePanels = () => {
 
 // Protected Route Component
 const ProtectedRoute = ({ children, onNavigate, fluid = false }) => {
-  const { user, loading, logout, hasRole } = useAuth();
+  const { user, loading, logout, hasRole, workspaceMode } = useAuth();
 
   // Синхронная проверка - если нет пользователя и не загружается, сразу перенаправляем
   React.useLayoutEffect(() => {
@@ -117,7 +106,7 @@ const ProtectedRoute = ({ children, onNavigate, fluid = false }) => {
       onNavigate={onNavigate}
       onLogout={logout}
       hasRole={hasRole}
-      fluid={fluid}
+      fluid={fluid || (workspaceMode && window.location.pathname === '/dashboard')}
     >
       {children}
     </Layout>
@@ -298,7 +287,7 @@ import ToastWrapper from './components/Common/ToastWrapper';
 
 // Dashboard Component (simplified)
 const Dashboard = ({ onNavigate, selectedActiveTask, setSelectedActiveTask, onNotification }) => {
-  const { user, logout, hasRole, activeDepartmentId, activeDepartment } = useAuth();
+  const { user, hasRole, activeDepartmentId, activeDepartment } = useAuth();
   const [stats, setStats] = useState({
     taskProfiles: 0,        // Профили в текущей задаче
     uploaded30Days: 0,      // Загружено за 30 дней
@@ -323,14 +312,6 @@ const Dashboard = ({ onNavigate, selectedActiveTask, setSelectedActiveTask, onNo
       onNotification(latestNotification);
     }
   }, [latestNotification, onNotification]);
-
-  // Анимация появления дашборда после загрузки
-  useEffect(() => {
-    document.body.classList.add('fade-in');
-    return () => {
-      document.body.classList.remove('fade-in');
-    };
-  }, []);
 
   // Загрузить активные задачи при монтировании компонента (только один раз)
   useEffect(() => {
@@ -478,24 +459,8 @@ const Dashboard = ({ onNavigate, selectedActiveTask, setSelectedActiveTask, onNo
     onNavigate('/tasks');
   };
 
-  const handleLogout = () => {
-    // Добавляем анимацию исчезновения перед выходом
-    const dashboardContainer = document.querySelector('.page-wrapper');
-    if (dashboardContainer) {
-      dashboardContainer.style.transition = 'all 0.3s ease';
-      dashboardContainer.style.opacity = '0';
-      dashboardContainer.style.transform = 'translateY(-20px) scale(0.98)';
-    }
-
-    // Выполняем logout после анимации
-    setTimeout(() => {
-      logout();
-      onNavigate('/login');
-    }, 300);
-  };
-
   const analystNeedsTask = !selectedActiveTask && !hasRole('department_head') && !hasRole('admin');
-  const taskSelectionTitle = analystNeedsTask ? '🔒 Выберите активную задачу для начала работы' : '';
+  const taskSelectionTitle = analystNeedsTask ? 'Выберите активную задачу для начала работы' : '';
 
   return (
     <DashboardView
@@ -503,7 +468,6 @@ const Dashboard = ({ onNavigate, selectedActiveTask, setSelectedActiveTask, onNo
       user={user}
       loading={loading}
       error={error}
-      handleLogout={handleLogout}
       showAnalystTaskSelector={hasRole('user_analyst') && !hasRole('department_head') && !hasRole('admin')}
       loadingTasks={loadingTasks}
       activeTasks={activeTasks}
@@ -525,10 +489,13 @@ const Dashboard = ({ onNavigate, selectedActiveTask, setSelectedActiveTask, onNo
 
 const TasksPage = ({ onNavigate, onSelectActiveTask }) => {
   const { user, hasRole, activeDepartmentId, activeDepartment, workspaceMode } = useAuth();
-  const [tasks, setTasks] = React.useState([]);
+  const [allTasks, setTasks] = React.useState([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState('');
   const [filterStatus, setFilterStatus] = React.useState('all');
+  const tasks = React.useMemo(() => filterStatus === 'all'
+    ? allTasks
+    : allTasks.filter(task => task.status === filterStatus), [allTasks, filterStatus]);
   const [selectedTask, setSelectedTask] = React.useState(null);
   const [showModal, setShowModal] = React.useState(false);
   const [showCancelModal, setShowCancelModal] = React.useState(false);
@@ -563,7 +530,7 @@ const TasksPage = ({ onNavigate, onSelectActiveTask }) => {
   React.useEffect(() => {
     loadTasks();
     markNotificationsAsRead();
-  }, [filterStatus, activeDepartmentId]);
+  }, [activeDepartmentId]);
 
   React.useEffect(() => {
     setShowModal(false);
@@ -684,11 +651,6 @@ const TasksPage = ({ onNavigate, onSelectActiveTask }) => {
             approved: tasksList.filter(t => t.status === 'approved').length
           };
           setStats(newStats);
-        }
-
-        // Фильтрация по статусу
-        if (filterStatus !== 'all') {
-          tasksList = tasksList.filter(task => task.status === filterStatus);
         }
 
         setTasks(tasksList);
@@ -1256,26 +1218,10 @@ function App() {
   // Глобальный state для Toast уведомлений
   const [toastNotification, setToastNotification] = useState(null);
 
-  // Глобальный state для анимации перехода логин → дашборд
-  const [showTransition, setShowTransition] = useState(false);
-  const [transitionStatus, setTransitionStatus] = useState('Инициализация биометрии...');
-
   // Callback для получения уведомлений из Dashboard
   const handleNotification = (notification) => {
     setToastNotification(notification);
   };
-
-  // Защитный таймаут: автоматически скрываем анимацию через 10 секунд
-  useEffect(() => {
-    if (showTransition) {
-      const safetyTimeout = setTimeout(() => {
-        console.warn('Защитный таймаут: принудительное скрытие анимации через 10 секунд');
-        setShowTransition(false);
-      }, 10000);
-
-      return () => clearTimeout(safetyTimeout);
-    }
-  }, [showTransition]);
 
   useEffect(() => {
     const handleActiveDepartmentChanged = (event) => {
@@ -1364,44 +1310,20 @@ function App() {
 
     // If user is authenticated, go to dashboard, otherwise go to login
     const targetPath = user ? '/dashboard' : '/login';
-    if (currentPath !== targetPath) {
-      navigate(targetPath);
-    }
-    return null;
+    return <Navigate to={targetPath} replace />;
   };
 
   return (
     <ThemeProvider>
       <AuthProvider>
-        {/* Глобальный оверлей перехода логин → дашборд */}
-        {showTransition && (
-          <div className="transition-overlay active">
-            <div className="dna">
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-              <div className="dna-dot"></div><div className="dna-dot"></div>
-            </div>
-            <div className="loading-status">{transitionStatus}</div>
-          </div>
-        )}
-
         <div className="App app-root-shell">
           <SimpleRouter currentPath={currentPath} setCurrentPath={setCurrentPath}>
-            <Route path="/login" element={
-              <LoginForm
-                onNavigate={navigate}
-                setShowTransition={setShowTransition}
-                setTransitionStatus={setTransitionStatus}
-              />
-            } />
+            <Route path="/login" element={<LoginForm />} />
             <Route
               path="/dashboard"
               element={
                 <ProtectedRoute onNavigate={navigate}>
-                  <PageTransition fast={true}>
+                  <PageTransition>
                     <WorkspaceEntry mode="profiles" legacy={<Dashboard
                       onNavigate={navigate}
                       selectedActiveTask={selectedActiveTask}

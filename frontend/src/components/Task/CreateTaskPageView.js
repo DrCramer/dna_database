@@ -1,5 +1,6 @@
 import { getUserDisplayName } from '../../../../src/utils/userDisplayName';
 import UiIcon from '../Common/UiIcon';
+import PageHeader from '../Layout/PageHeader';
 import React from 'react';
 
 const CreateTaskPageView = ({
@@ -21,41 +22,23 @@ const CreateTaskPageView = ({
 }) => {
   return (
     <div className="task-page">
-      <div className="page-header">
-        <div className="page-title-section">
-          <h1 className="page-title">
-            <UiIcon name="file" />
-            <span>Создание задачи</span>
-          </h1>
-          <p className="page-subtitle">Назначьте задачу на анализ образцов</p>
-        </div>
-        <div className="header-actions">
-          <button
-            onClick={() => onNavigate('/tasks')}
-            title="Вернуться к списку задач"
-            className="nav-button btn btn-secondary"
-          >
-            ← Назад к задачам
-          </button>
-          <button
-            onClick={() => onNavigate('/dashboard')}
-            title="Вернуться на главную страницу"
-            className="nav-button btn btn-secondary"
-          >
-            На главную
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        title={<><UiIcon name="file" />Создание задачи</>}
+        description="Назначьте задачу на анализ образцов"
+        actions={<button type="button" className="btn btn-secondary" onClick={() => onNavigate('/tasks')}>
+          <UiIcon name="back" /> К задачам
+        </button>}
+      />
 
       <div className="create-task-card">
         {error && (
-          <div className="alert alert-error task-alert-gap">
+          <div className="alert alert-error task-alert-gap" role="alert">
             <strong>Ошибка:</strong> {error}
           </div>
         )}
 
         {success && (
-          <div className="alert alert-success task-alert-gap">
+          <div className="alert alert-success task-alert-gap" role="status">
             <strong>Успешно:</strong> {success}
           </div>
         )}
@@ -115,11 +98,12 @@ const CreateTaskPageView = ({
 
           {isRangeMode && (
             <div className="form-group">
-              <label className="form-label required">{numberRangeLabel}</label>
+              <label className="form-label required" htmlFor="internalNumberStartRange">{numberRangeLabel}</label>
               <div className="task-range-row">
                 <input
                   type="text"
                   id="internalNumberStartRange"
+                  aria-label="Начало диапазона"
                   name="internalNumberStart"
                   className="form-input"
                   placeholder={numberLabel === '№ Экспертизы' ? '258' : 'Например: 2024-001'}
@@ -130,6 +114,7 @@ const CreateTaskPageView = ({
                 <input
                   type="text"
                   id="internalNumberEnd"
+                  aria-label="Конец диапазона"
                   name="internalNumberEnd"
                   className="form-input"
                   placeholder={numberLabel === '№ Экспертизы' ? '260' : 'Например: 2024-010'}
@@ -197,7 +182,6 @@ const CreateTaskPageView = ({
               title="Отменить создание задачи и вернуться к списку"
               disabled={loading}
             >
-              <span>❌</span>
               <span>Отмена</span>
             </button>
             <button
@@ -206,8 +190,7 @@ const CreateTaskPageView = ({
               title="Создать задачу и назначить исполнителя"
               disabled={loading || analystsLoading || analysts.length === 0 || !!analystsError}
             >
-              <span>{loading ? '⏳' : '✅'}</span>
-              <span>{loading ? 'Создание...' : 'Создать задачу'}</span>
+              <span>{loading ? 'Создание…' : 'Создать задачу'}</span>
             </button>
           </div>
         </form>

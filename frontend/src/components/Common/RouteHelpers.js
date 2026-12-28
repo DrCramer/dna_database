@@ -1,4 +1,6 @@
 import React from 'react';
+import PageHeader from '../Layout/PageHeader';
+import UiIcon from './UiIcon';
 
 export const AccessDeniedState = ({ message, onNavigate }) => (
   <div className="access-denied-state">
@@ -8,83 +10,51 @@ export const AccessDeniedState = ({ message, onNavigate }) => (
       onClick={() => onNavigate('/dashboard')}
       className="btn btn-secondary"
     >
-      ← На главную
+      На главную
     </button>
   </div>
 );
 
-export const FeaturePage = ({ title, accent = false, description, actions = [], onNavigate }) => (
+const FeaturePage = ({ title, description, actions, onNavigate }) => (
   <div className="legacy-page-shell">
-    <div className={`legacy-page-header page-header${accent ? ' is-accent' : ''}`}>
-      <h2 className={`legacy-page-title page-title${accent ? ' is-accent' : ''}`}>{title}</h2>
-      <div className="legacy-page-actions header-actions">
-        <button
-          onClick={() => onNavigate('/dashboard')}
-          className="btn btn-secondary"
-        >
-          ← На главную
-        </button>
-      </div>
-    </div>
-
+    <PageHeader title={title} actions={
+      <button type="button" className="btn btn-secondary" onClick={() => onNavigate('/dashboard')}>На главную</button>
+    } />
     <div className="legacy-page-card">
-      <h3>{title}</h3>
       <p>{description}</p>
-      {actions.length > 0 && (
-        <div className="legacy-page-button-row">
-          {actions.map((action) => (
-            <button
-              key={action.label}
-              onClick={action.onClick}
-              className={action.className || 'btn btn-primary'}
-              type="button"
-            >
-              {action.label}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="legacy-page-button-row">
+        {actions.map(({ label, path, icon }, index) => (
+          <button key={path} type="button" className={index === 0 ? 'btn btn-primary' : 'btn btn-secondary'}
+            onClick={() => onNavigate(path)}>
+            <UiIcon name={icon} />{label}
+          </button>
+        ))}
+      </div>
     </div>
   </div>
 );
 
 export const ProfilesFeaturePage = ({ onNavigate }) => (
   <FeaturePage
-    title="Просмотр всех профилей"
-    description="Эта страница покажет все ДНК-профили в системе."
+    title="Профили"
+    description="Откройте таблицу генотипов для сравнения профилей или загрузите новые образцы."
     onNavigate={onNavigate}
     actions={[
-      {
-        label: 'Загрузить профили',
-        onClick: () => onNavigate('/upload'),
-        className: 'btn btn-primary'
-      },
-      {
-        label: 'Байесовский анализ',
-        onClick: () => onNavigate('/bayesian'),
-        className: 'btn btn-info'
-      }
+      { label: 'Открыть генотипы', path: '/analysis', icon: 'grid' },
+      { label: 'Загрузить профили', path: '/upload', icon: 'upload' },
+      { label: 'Байесовский анализ', path: '/bayesian', icon: 'chart' }
     ]}
   />
 );
 
 export const ExpertGroupsFeaturePage = ({ onNavigate }) => (
   <FeaturePage
-    title="Управление экспертными группами"
-    accent
-    description="Эта страница позволит вам управлять экспертными группами и их участниками."
+    title="Экспертные группы"
+    description="Редактирование групп пока недоступно. Чтобы изменить доступ сотрудника к отделам, откройте его учётную запись в разделе «Пользователи»."
     onNavigate={onNavigate}
     actions={[
-      {
-        label: 'Добавить экспертную группу',
-        onClick: () => onNavigate('/expert-groups'),
-        className: 'btn btn-success'
-      },
-      {
-        label: 'Управление участниками',
-        onClick: () => onNavigate('/expert-groups'),
-        className: 'btn btn-secondary'
-      }
+      { label: 'Пользователи', path: '/users', icon: 'users' },
+      { label: 'Отделы', path: '/departments', icon: 'building' }
     ]}
   />
 );

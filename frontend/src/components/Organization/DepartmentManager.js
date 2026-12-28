@@ -1,3 +1,4 @@
+import ManagementDialog from '../Admin/ManagementDialog';
 import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import UiIcon from '../Common/UiIcon';
 import React, { useState, useEffect } from 'react';
@@ -34,13 +35,13 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to load departments');
+        throw new Error('Не удалось загрузить отделы');
       }
 
       const data = await response.json();
       setDepartments(Array.isArray(data) ? data : data.data || []);
     } catch (err) {
-      setError('Failed to load departments: ' + err.message);
+      setError('Не удалось загрузить отделы: ' + err.message);
       console.error('Error loading departments:', err);
     } finally {
       setLoading(false);
@@ -56,7 +57,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to load organizations');
+        throw new Error('Не удалось загрузить организации');
       }
 
       const data = await response.json();
@@ -72,7 +73,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
     e.preventDefault();
 
     if (!newDepartment.name || !newDepartment.organization_id) {
-      setError('Department name and organization are required');
+      setError('Введите название отдела и выберите организацию.');
       return;
     }
 
@@ -92,7 +93,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create department');
+        throw new Error(errorData.message || 'Не удалось создать отдел');
       }
 
       setNewDepartment({ name: '', description: '', organization_id: '' });
@@ -110,7 +111,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
     try {
       const dept = departments.find(d => d.id === deptId);
       if (!dept) {
-        throw new Error('Department not found');
+        throw new Error('Отдел не найден');
       }
 
       const response = await fetch(`/api/organizations/${dept.organization_id}/departments/${deptId}`, {
@@ -124,14 +125,14 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to update department');
+        throw new Error(errorData.message || 'Не удалось обновить отдел');
       }
 
       setEditingDept(null);
       setError(null);
       await loadDepartments();
     } catch (err) {
-      setError('Failed to update department: ' + err.message);
+      setError('Не удалось обновить отдел: ' + err.message);
       console.error('Error updating department:', err);
     }
   };
@@ -144,7 +145,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
     try {
       const dept = departments.find(d => d.id === deptId);
       if (!dept) {
-        throw new Error('Department not found');
+        throw new Error('Отдел не найден');
       }
 
       const response = await fetch(`/api/organizations/${dept.organization_id}/departments/${deptId}`, {
@@ -156,21 +157,21 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to deactivate department');
+        throw new Error(errorData.message || 'Не удалось деактивировать отдел');
       }
 
       setError(null);
       await loadDepartments();
     } catch (err) {
-      setError('Failed to deactivate department: ' + err.message);
+      setError('Не удалось деактивировать отдел: ' + err.message);
       console.error('Error deactivating department:', err);
     }
   };
 
   if (!hasRole('system_administrator') && !hasRole('department_head')) {
     return (
-      <div className="access-denied">
-        <h3>🚫 Доступ запрещен</h3>
+      <div className="alert alert-error access-denied-state" role="alert">
+        <h3>Доступ запрещён</h3>
         <p>Для управления отделами нужны права системного администратора или руководителя подразделения.</p>
       </div>
     );
@@ -178,9 +179,8 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
 
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="loading-spinner"></div>
-        <p>Загрузка отделов...</p>
+      <div className="organization-loading" role="status">
+        <p>Загрузка отделов…</p>
       </div>
     );
   }
@@ -193,7 +193,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
             <UiIcon name="building" />
             <span>Управление отделами</span>
           </h1>
-          <p className="page-subtitle">Эта страница позволит вам управлять отделами внутри организаций.</p>
+          <p className="page-subtitle">Сотрудники и профили по отделам организации.</p>
         </div>
 
         <div className="departments-controls header-actions">
@@ -203,7 +203,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
               className="create-department-btn btn btn-primary"
             >
               <UiIcon name="plus" />
-              <span>{showCreateForm ? 'Отмена' : 'Добавить новый отдел'}</span>
+              <span>Создать отдел</span>
             </button>
           )}
           {onNavigate && (
@@ -217,26 +217,21 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
         </div>
       </div>
 
-      {error && (
-        <div className="alert alert-error organization-alert">
+      {error && !showCreateForm && (
+        <div className="alert alert-error organization-alert" role="alert">
           {error}
         </div>
       )}
 
       {showCreateForm && hasRole('system_administrator') && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h3 className="modal-title">Создать новый отдел</h3>
-              <button onClick={() => setShowCreateForm(false)} className="modal-close" aria-label="Закрыть">×</button>
-            </div>
-
+        <ManagementDialog title="Создать отдел" busy={isCreating} onClose={() => setShowCreateForm(false)}>
+            {error && <div className="alert alert-error" role="alert">{error}</div>}
             <form onSubmit={handleCreateDepartment}>
               <div className="form-section">
                 <div className="form-grid">
                   <div className="form-group">
-                    <label className="form-label required">Название отдела</label>
-                    <input
+                    <label className="form-label required" htmlFor="dept-create-name">Название отдела</label>
+                    <input id="dept-create-name"
                       type="text"
                       value={newDepartment.name}
                       onChange={(e) => setNewDepartment({ ...newDepartment, name: e.target.value })}
@@ -247,9 +242,9 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label required">Организация</label>
+                    <label className="form-label required" htmlFor="dept-create-organization">Организация</label>
                     <div className="select-wrapper">
-                      <select
+                      <select id="dept-create-organization"
                         value={newDepartment.organization_id}
                         onChange={(e) => setNewDepartment({ ...newDepartment, organization_id: e.target.value })}
                         required
@@ -265,8 +260,8 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">Описание</label>
-                    <input
+                    <label className="form-label" htmlFor="dept-create-description">Описание</label>
+                    <input id="dept-create-description"
                       type="text"
                       value={newDepartment.description}
                       onChange={(e) => setNewDepartment({ ...newDepartment, description: e.target.value })}
@@ -284,7 +279,6 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   disabled={isCreating}
                   className="btn btn-secondary"
                 >
-                  <span>←</span>
                   <span>Отмена</span>
                 </button>
                 <button
@@ -292,13 +286,11 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   disabled={isCreating}
                   className="btn btn-primary"
                 >
-                  <span>✓</span>
-                  <span>{isCreating ? 'Создание...' : 'Создать отдел'}</span>
+                  <span>{isCreating ? 'Создание…' : 'Создать отдел'}</span>
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </ManagementDialog>
       )}
 
       <div className="organization-table-shell departments-table-shell table-container">
@@ -308,10 +300,10 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
               <th>Отдел</th>
               <th>Организация</th>
               <th>Пользователи</th>
-              <th>Мастер массив</th>
+              <th>Мастер-массив</th>
               <th>Создан</th>
               <th>Статус</th>
-              <th>Действия</th>
+              {hasRole('system_administrator') && <th>Действия</th>}
             </tr>
           </thead>
           <tbody>
@@ -321,24 +313,20 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   {editingDept === dept.id ? (
                     <input
                       type="text"
-                      defaultValue={dept.name}
+                      defaultValue={dept.name} autoFocus aria-label="Название отдела"
                       onBlur={(e) => handleUpdateDepartment(dept.id, { name: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          handleUpdateDepartment(dept.id, { name: e.target.value });
-                        }
+                        if (e.key === 'Enter') e.currentTarget.blur();
                       }}
                       className="form-input"
                     />
                   ) : (
                     <div>
-                      <strong
-                        onClick={() => hasRole('system_administrator') && setEditingDept(dept.id)}
-                        className={hasRole('system_administrator') ? 'editable-text' : ''}
-                        title={hasRole('system_administrator') ? "Нажмите для редактирования" : ""}
-                      >
-                        {dept.name}
-                      </strong>
+                      {hasRole('system_administrator') ? (
+                        <button type="button" className="editable-text" title="Нажмите для редактирования" onClick={() => setEditingDept(dept.id)}>
+                          {dept.name}
+                        </button>
+                      ) : <strong>{dept.name}</strong>}
                       {dept.description && (
                         <div className="department-head">{dept.description}</div>
                       )}
@@ -357,7 +345,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                 <td>
                   <div className="department-stats">
                     <div className="stat-item">
-                      <span className="stat-icon">👥</span>
+                      <UiIcon name="users" />
                       <span>{dept.user_count || 0} сотрудников</span>
                     </div>
                   </div>
@@ -366,7 +354,7 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                   {dept.master_array_id ? (
                     <div className="department-stats">
                       <div className="stat-item">
-                        <span className="stat-icon">🧬</span>
+                        <UiIcon name="archive" />
                         <span>{parseInt(dept.profile_count) || 0} профилей</span>
                       </div>
                     </div>
@@ -384,44 +372,26 @@ const DepartmentManager = ({ hasRole = () => false, onNavigate }) => {
                     {dept.is_active ? 'Активен' : 'Неактивен'}
                   </span>
                 </td>
-                <td>
+                {hasRole('system_administrator') && <td>
                   <div className="department-actions">
                     <button
-                      className="department-action-btn department-action-view btn btn-secondary btn-icon btn-sm"
-                      title="Просмотр"
-                      onClick={() => alert('Функция просмотра деталей отдела будет реализована позже')}
+                      onClick={() => setEditingDept(dept.id)}
+                      className="department-action-btn department-action-edit btn btn-secondary btn-icon btn-sm"
+                      title="Редактировать" aria-label={'Редактировать · ' + dept.name}
                     >
-                      <UiIcon name="eye" />
+                      <UiIcon name="edit" />
                     </button>
-                    {hasRole('system_administrator') && (
-                      <>
-                        <button
-                          onClick={() => setEditingDept(dept.id)}
-                          className="department-action-btn department-action-edit btn btn-secondary btn-icon btn-sm"
-                          title="Редактировать"
-                        >
-                          <UiIcon name="edit" />
-                        </button>
-                        <button
-                          className="department-action-btn department-action-settings btn btn-secondary btn-icon btn-sm"
-                          title="Настройки"
-                          onClick={() => alert('Функция настроек отдела будет реализована позже')}
-                        >
-                          <UiIcon name="settings" />
-                        </button>
-                        {dept.is_active && (
-                          <button
-                            onClick={() => handleDeactivateDepartment(dept.id)}
-                            className="department-action-btn department-action-delete btn btn-secondary btn-icon btn-sm btn-outline-danger"
-                            title="Удалить"
-                          >
-                            <UiIcon name="delete" />
-                          </button>
-                        )}
-                      </>
+                    {dept.is_active && (
+                      <button
+                        onClick={() => handleDeactivateDepartment(dept.id)}
+                        className="department-action-btn department-action-delete btn btn-secondary btn-icon btn-sm btn-outline-danger"
+                        title="Деактивировать" aria-label={'Деактивировать · ' + dept.name}
+                      >
+                        <UiIcon name="block" />
+                      </button>
                     )}
                   </div>
-                </td>
+                </td>}
               </tr>
             ))}
           </tbody>

@@ -77,22 +77,22 @@ export default function GenotypePanelsPage() {
   };
 
   return <div className="panels-page">
-    <div className="page-header"><div><h1 className="page-title">Генетические панели</h1><p className="page-subtitle">Название, состав и порядок локусов для отделения «Генетические экспертизы».</p></div>
+    <div className="page-header"><div className="page-title-section"><h1 className="page-title">Генетические панели</h1><p className="page-subtitle">Название, состав и порядок локусов для отделения «Генетические экспертизы».</p></div>
       {isGenetic && canEdit && <button className="btn btn-primary" disabled={saving || loading} onClick={() => { setDraft(emptyPanel()); setLocusInput(''); setError(''); setMessage(''); }}>Создать панель</button>}
     </div>
     {!isGenetic ? <div className="alert alert-info">Выберите отделение «Генетические экспертизы», чтобы открыть справочник панелей.</div> : <>
       {error && <div className="alert alert-error" role="alert">{error}</div>}
       {message && <div className="alert alert-success" role="status">{message}</div>}
       {loading ? <p role="status">Загрузка панелей…</p> : <div className="table-container"><table className="table panels-table"><thead><tr><th>Название</th><th>Локусы</th><th>Активность</th><th>Обновлена</th><th>Действия</th></tr></thead><tbody>
-        {panels.map(panel => <tr key={panel.id}><td>{panel.name}</td><td>{panel.lociOrder.length}</td><td>{panel.isActive ? 'Активна' : 'Неактивна'}</td><td>{formatDateRu(panel.updatedAt)}</td><td className="panels-actions">
+        {panels.map(panel => <tr key={panel.id}><td>{panel.name}</td><td>{panel.lociOrder.length}</td><td>{panel.isActive ? 'Активна' : 'Неактивна'}</td><td>{formatDateRu(panel.updatedAt)}</td><td><div className="panels-actions">
           <button className="btn btn-secondary btn-sm" disabled={saving} onClick={() => { setDraft({ ...panel }); setLocusInput(''); setError(''); }}>{canEdit ? 'Редактировать' : 'Просмотреть'}</button>
           {canEdit && panel.isActive && <button className="btn btn-secondary btn-sm" disabled={saving} onClick={() => deactivate(panel)}>Деактивировать</button>}
-        </td></tr>)}
+        </div></td></tr>)}
         {!panels.length && <tr><td colSpan="5">Панели пока не созданы. Добавьте состав и порядок локусов по документации вашей панели.</td></tr>}
       </tbody></table></div>}
       {draft && <section className="card panels-editor"><h2>{draft.id ? draft.name : 'Новая панель'}</h2><form onSubmit={save}>
         <div className="form-group"><label className="form-label" htmlFor="panel-name">Название панели</label><input id="panel-name" className="form-input" value={draft.name} maxLength={150} required disabled={!canEdit || saving} onChange={e => setDraft({ ...draft, name: e.target.value })} /></div>
-        <div className="form-group"><label className="form-label" htmlFor="panel-description">Описание</label><textarea id="panel-description" className="form-input" value={draft.description || ''} maxLength={10000} disabled={!canEdit || saving} onChange={e => setDraft({ ...draft, description: e.target.value })} /></div>
+        <div className="form-group"><label className="form-label" htmlFor="panel-description">Описание</label><textarea id="panel-description" className="form-textarea" value={draft.description || ''} maxLength={10000} disabled={!canEdit || saving} onChange={e => setDraft({ ...draft, description: e.target.value })} /></div>
         <label className="panels-active"><input type="checkbox" checked={draft.isActive} disabled={!canEdit || saving} onChange={e => setDraft({ ...draft, isActive: e.target.checked })} /> Активная панель</label>
         <h3>Подтверждённые референсные наборы</h3><p>Выберите соответствующие источники вручную. Если активных лестниц несколько, версия выбирается в конвертере.</p>
         {references.map(reference => <label className="panels-active" key={reference.id}><input type="checkbox" disabled={!canEdit || saving} checked={(draft.referenceSetIds || []).includes(reference.id)} onChange={event => setDraft({ ...draft, referenceSetIds: event.target.checked ? [...(draft.referenceSetIds || []), reference.id] : draft.referenceSetIds.filter(id => id !== reference.id) })} />{reference.name} · {reference.sourceVersion}{!reference.isActive && ' (неактивен)'}</label>)}

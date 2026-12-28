@@ -1,28 +1,12 @@
 import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import UiIcon from '../Common/UiIcon';
-import { getUserDisplayName } from '../../../../src/utils/userDisplayName';
+import PageHeader from '../Layout/PageHeader';
 import React, { useState, useEffect } from 'react';
 import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { useProfileFieldLabel } from '../../hooks/useProfileFieldLabel';
 
 const AdminDashboard = ({ onNavigate }) => {
   const fieldLabel = useProfileFieldLabel();
-  // Получаем user из контекста через window (так как useAuth недоступен здесь)
-  // Альтернатива: передать user как prop или использовать контекст
-  const [user, setUser] = useState(null);
-
-  useEffect(() => {
-    // Получаем user из localStorage
-    const savedUser = localStorage.getItem('user');
-    if (savedUser) {
-      try {
-        setUser(JSON.parse(savedUser));
-      } catch (err) {
-        console.error('Error parsing user:', err);
-      }
-    }
-  }, []);
-
   const [activeTab, setActiveTab] = useState('summary');
   const [kpiData, setKpiData] = useState(null);
   const [monthlyData, setMonthlyData] = useState([]);
@@ -44,29 +28,24 @@ const AdminDashboard = ({ onNavigate }) => {
   const [error, setError] = useState(null);
   const [pagination, setPagination] = useState({ page: 1, limit: 50, total: 0 });
 
-  // Цвета для графиков
-  const COLORS = {
-    primary: '#1565C0',
-    success: '#28a745',
-    warning: '#ffc107',
-    danger: '#dc3545',
-    info: '#17a2b8'
-  };
-
-  const PIE_COLORS = [COLORS.success, COLORS.warning, COLORS.danger];
+  const [searching, setSearching] = useState(false);
+  const [loadingProfiles, setLoadingProfiles] = useState(false);
+  const [profilesError, setProfilesError] = useState('');
+  const [searchError, setSearchError] = useState('');
+  const statusColor = status => status === 'active' ? 'var(--brand-primary)' : 'var(--status-neutral)';
 
   // Загрузка KPI данных
   useEffect(() => {
-    loadKPIData();
-    loadMonthlyStats();
-    loadStatusDistribution();
+    Promise.all([loadKPIData(), loadMonthlyStats(), loadStatusDistribution()]).finally(() => setLoading(false));
     loadFilterOptions();
   }, []);
 
   // Загрузка профилей в работе при изменении фильтров
   useEffect(() => {
     if (activeTab === 'in-work') {
-      loadProfilesInWork();
+      const controller = new AbortController();
+      loadProfilesInWork(controller.signal);
+      return () => controller.abort();
     }
   }, [activeTab, filters, pagination.page]);
 
@@ -85,7 +64,7 @@ const AdminDashboard = ({ onNavigate }) => {
       setKpiData(result.data);
     } catch (err) {
       console.error('Error loading KPI:', err);
-      setError('Не удалось загрузить KPI данные');
+      setError('Не удалось загрузить сводные показатели. Обновите страницу.');
     }
   };
 
@@ -104,6 +83,7 @@ const AdminDashboard = ({ onNavigate }) => {
       setMonthlyData(result.data);
     } catch (err) {
       console.error('Error loading monthly stats:', err);
+      setError('Не удалось загрузить динамику по месяцам. Обновите страницу.');
     }
   };
 
@@ -122,8 +102,7 @@ const AdminDashboard = ({ onNavigate }) => {
       setStatusData(result.data);
     } catch (err) {
       console.error('Error loading status distribution:', err);
-    } finally {
-      setLoading(false);
+      setError('Не удалось загрузить статусы образцов. Обновите страницу.');
     }
   };
 
@@ -145,7 +124,9 @@ const AdminDashboard = ({ onNavigate }) => {
     }
   };
 
-  const loadProfilesInWork = async () => {
+  const loadProfilesInWork = async (signal) => {
+    setLoadingProfiles(true);
+    setProfilesError('');
     try {
       const token = localStorage.getItem('token');
       const params = new URLSearchParams({
@@ -155,6 +136,7 @@ const AdminDashboard = ({ onNavigate }) => {
       });
 
       const response = await fetch(`/api/analytics/profiles-in-work?${params}`, {
+        signal,
         headers: {
           'Authorization': `Bearer ${token}`
         }
@@ -163,15 +145,21 @@ const AdminDashboard = ({ onNavigate }) => {
       if (!response.ok) throw new Error('Failed to load profiles in work');
 
       const result = await response.json();
+      if (signal.aborted) return;
       setProfilesInWork(result.data.profiles);
       setPagination(prev => ({ ...prev, total: result.data.pagination.total }));
     } catch (err) {
-      console.error('Error loading profiles in work:', err);
+      if (!signal.aborted) setProfilesError('Не удалось загрузить профили. Обновите страницу.');
+    } finally {
+      if (!signal.aborted) setLoadingProfiles(false);
     }
   };
 
   const handleFindDuplicates = async () => {
-    if (!duplicateSearch.trim()) return;
+    if (!duplicateSearch.trim() || searching) return;
+    setSearching(true);
+    setDuplicateResults(null);
+    setSearchError('');
 
     try {
       const token = localStorage.getItem('token');
@@ -193,7 +181,9 @@ const AdminDashboard = ({ onNavigate }) => {
       setDuplicateResults(result.data);
     } catch (err) {
       console.error('Error finding duplicates:', err);
-      setError(err.message);
+      setSearchError(err.message);
+    } finally {
+      setSearching(false);
     }
   };
 
@@ -204,59 +194,51 @@ const AdminDashboard = ({ onNavigate }) => {
 
   const getRealtimeStatusBadge = (status) => {
     const badges = {
-      'loaded': { emoji: '🟢', text: 'Загружено', class: 'badge-success' },
-      'pending': { emoji: '🟡', text: 'Ожидается', class: 'badge-warning' },
-      'not_assigned': { emoji: '🔴', text: 'Не назначено', class: 'badge-danger' }
+      'loaded': { text: 'Загружено', class: 'badge-success' },
+      'pending': { text: 'Ожидается', class: 'badge-warning' },
+      'not_assigned': { text: 'Не назначено', class: 'badge-danger' }
     };
 
     const badge = badges[status] || badges.not_assigned;
     return (
       <span className={`realtime-badge ${badge.class}`}>
-        {badge.emoji} {badge.text}
+        {badge.text}
       </span>
     );
   };
 
   if (loading) {
     return (
-      <div className="admin-dashboard-loading">
-        <div className="loading-spinner"></div>
-        <p>Загрузка аналитики...</p>
+      <div className="admin-dashboard-loading" role="status">
+        <p>Загрузка аналитики…</p>
       </div>
     );
   }
 
   return (
     <div className="admin-dashboard analytics-dashboard-page">
-      {/* Header */}
-      <div className="page-header analytics-page-header">
-        <div className="page-title-section">
-          <h1 className="page-title analytics-page-title">Аналитический дашборд</h1>
-          <p className="page-subtitle analytics-page-subtitle">
-            Пользователь: <strong>{getUserDisplayName(user)}</strong>
-          </p>
-        </div>
-        <button onClick={() => onNavigate('/dashboard')} className="nav-button btn btn-secondary">
-          На главную
-        </button>
-      </div>
+      <PageHeader title="Аналитика" description="Сводка по профилям, обработке образцов и совпадениям."
+        actions={<button onClick={() => onNavigate('/dashboard')} className="btn btn-secondary">На главную</button>} />
 
       {/* Tabs */}
-      <div className="dashboard-tabs">
+      <div className="dashboard-tabs" role="group" aria-label="Разделы аналитики">
         <button
           className={`tab-button btn btn-ghost ${activeTab === 'summary' ? 'active' : ''}`}
+          aria-pressed={activeTab === 'summary'}
           onClick={() => setActiveTab('summary')}
         >
           <UiIcon name="chart" /> Сводка
         </button>
         <button
           className={`tab-button btn btn-ghost ${activeTab === 'in-work' ? 'active' : ''}`}
+          aria-pressed={activeTab === 'in-work'}
           onClick={() => setActiveTab('in-work')}
         >
           <UiIcon name="file" /> Данные в работе
         </button>
         <button
           className={`tab-button btn btn-ghost ${activeTab === 'duplicates' ? 'active' : ''}`}
+          aria-pressed={activeTab === 'duplicates'}
           onClick={() => setActiveTab('duplicates')}
         >
           <UiIcon name="search" /> Анализ дубликатов
@@ -268,24 +250,22 @@ const AdminDashboard = ({ onNavigate }) => {
         {/* Summary Tab */}
         {activeTab === 'summary' && (
           <>
-            {/* KPI Cards */}
+            {error && <div role="alert" className="alert alert-error">{error}</div>}
             <div className="kpi-grid">
               <div className="kpi-card">
-                <div className="kpi-icon"><UiIcon name="archive" /></div>
                 <div className="kpi-content">
-                  <div className="kpi-value">{kpiData?.totalProfiles || 0}</div>
+                  <div className="kpi-value">{kpiData?.totalProfiles?.toLocaleString('ru-RU') ?? '—'}</div>
                   <div className="kpi-label">Всего профилей в базе</div>
                 </div>
               </div>
 
               <div className="kpi-card">
-                <div className="kpi-icon"><UiIcon name="chart" /></div>
                 <div className="kpi-content">
                   <div className="kpi-value">
-                    {kpiData?.processedThisMonth || 0}
-                    {kpiData?.growthPercentage !== 0 && (
+                    {kpiData?.processedThisMonth?.toLocaleString('ru-RU') ?? '—'}
+                    {Number.isFinite(kpiData?.growthPercentage) && kpiData.growthPercentage !== 0 && (
                       <span className={`kpi-growth ${kpiData?.growthPercentage > 0 ? 'positive' : 'negative'}`}>
-                        {kpiData?.growthPercentage > 0 ? '↑' : '↓'} {Math.abs(kpiData?.growthPercentage)}%
+                        {kpiData.growthPercentage > 0 ? '+' : '−'}{Math.abs(kpiData?.growthPercentage)}%
                       </span>
                     )}
                   </div>
@@ -294,17 +274,15 @@ const AdminDashboard = ({ onNavigate }) => {
               </div>
 
               <div className="kpi-card">
-                <div className="kpi-icon"><UiIcon name="users" /></div>
                 <div className="kpi-content">
-                  <div className="kpi-value">{kpiData?.totalMatches || 0}</div>
+                  <div className="kpi-value">{kpiData?.totalMatches?.toLocaleString('ru-RU') ?? '—'}</div>
                   <div className="kpi-label">Выявлено совпадений</div>
                 </div>
               </div>
 
               <div className="kpi-card realtime-card">
-                <div className="kpi-icon"><UiIcon name="grid" /></div>
                 <div className="kpi-content">
-                  <div className="kpi-value">{kpiData?.awaitingRealtime || 0}</div>
+                  <div className="kpi-value">{kpiData?.awaitingRealtime?.toLocaleString('ru-RU') ?? '—'}</div>
                   <div className="kpi-label">Ожидают данных RealTime</div>
                 </div>
               </div>
@@ -314,8 +292,8 @@ const AdminDashboard = ({ onNavigate }) => {
             <div className="charts-grid">
               {/* Bar Chart */}
               <div className="chart-card">
-                <h3 className="chart-title">Динамика обработки образцов по месяцам</h3>
-                <ResponsiveContainer width="100%" height={300}>
+                <h2 className="chart-title">Динамика обработки образцов по месяцам</h2>
+                {!monthlyData.length ? <p className="analytics-empty-cell">Нет данных за этот период</p> : <ResponsiveContainer width="100%" height={300}>
                   <BarChart data={monthlyData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border-color)" />
                     <XAxis
@@ -335,28 +313,28 @@ const AdminDashboard = ({ onNavigate }) => {
                       }}
                     />
                     <Legend />
-                    <Bar dataKey="count" fill={COLORS.primary} name="Количество профилей" />
+                    <Bar dataKey="count" fill="var(--brand-primary)" name="Количество профилей" />
                   </BarChart>
-                </ResponsiveContainer>
+                </ResponsiveContainer>}
               </div>
 
               {/* Pie Chart */}
               <div className="chart-card">
-                <h3 className="chart-title">Статусы образцов</h3>
-                <ResponsiveContainer width="100%" height={300}>
+                <h2 className="chart-title">Статусы образцов</h2>
+                {!statusData.length ? <p className="analytics-empty-cell">Нет данных о статусах</p> : <>
+                <ResponsiveContainer width="100%" height={220}>
                   <PieChart>
                     <Pie
                       data={statusData}
                       cx="50%"
                       cy="50%"
                       labelLine={false}
-                      label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
                       outerRadius={80}
-                      fill="#8884d8"
+                      fill="var(--brand-primary)"
                       dataKey="value"
                     >
                       {statusData.map((entry, index) => (
-                        <Cell key={`cell-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                        <Cell key={`cell-${index}`} fill={statusColor(entry.status)} />
                       ))}
                     </Pie>
                     <Tooltip
@@ -368,6 +346,13 @@ const AdminDashboard = ({ onNavigate }) => {
                     />
                   </PieChart>
                 </ResponsiveContainer>
+                <ul className="analytics-status-list">
+                  {statusData.map(item => <li key={item.status || item.name}>
+                    <span aria-hidden="true" style={{ backgroundColor: statusColor(item.status) }} />
+                    {item.name}<strong>{item.value.toLocaleString('ru-RU')}</strong>
+                  </li>)}
+                </ul>
+                </>}
               </div>
             </div>
           </>
@@ -379,8 +364,8 @@ const AdminDashboard = ({ onNavigate }) => {
             {/* Filters */}
             <div className="filters-row">
               <div className="filter-group">
-                <label>Год:</label>
-                <select
+                <label htmlFor="analytics-year">Год</label>
+                <select id="analytics-year"
                   value={filters.year}
                   onChange={(e) => handleFilterChange('year', e.target.value)}
                   className="filter-select form-select"
@@ -393,8 +378,8 @@ const AdminDashboard = ({ onNavigate }) => {
               </div>
 
               <div className="filter-group">
-                <label>{fieldLabel('import_number', 'Привоз')}:</label>
-                <select
+                <label htmlFor="analytics-import_number">{fieldLabel('import_number', 'Привоз')}</label>
+                <select id="analytics-import_number"
                   value={filters.import_number}
                   onChange={(e) => handleFilterChange('import_number', e.target.value)}
                   className="filter-select form-select"
@@ -407,8 +392,8 @@ const AdminDashboard = ({ onNavigate }) => {
               </div>
 
               <div className="filter-group">
-                <label>Статус RT:</label>
-                <select
+                <label htmlFor="analytics-realtime_status">Статус RT</label>
+                <select id="analytics-realtime_status"
                   value={filters.realtime_status}
                   onChange={(e) => handleFilterChange('realtime_status', e.target.value)}
                   className="filter-select form-select"
@@ -429,17 +414,16 @@ const AdminDashboard = ({ onNavigate }) => {
                     <th>ID</th>
                     <th>Год</th>
                     <th>{fieldLabel('import_number', 'Привоз')}</th>
-                                        <th>{fieldLabel('internal_number', 'Внутренний №')}</th>
+                    <th>{fieldLabel('internal_number', 'Внутренний №')}</th>
                     <th>Статус ДНК-профиля</th>
                     <th>Данные RealTime</th>
-                    <th>Действия</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {profilesInWork.length === 0 ? (
+                  {loadingProfiles || profilesError || profilesInWork.length === 0 ? (
                     <tr>
-                      <td colSpan="7" className="analytics-empty-cell">
-                        Нет данных для отображения
+                      <td colSpan="6" className="analytics-empty-cell">
+                        <span role={profilesError ? 'alert' : 'status'}>{loadingProfiles ? 'Загрузка профилей…' : profilesError || 'По выбранным фильтрам профилей нет'}</span>
                       </td>
                     </tr>
                   ) : (
@@ -448,16 +432,11 @@ const AdminDashboard = ({ onNavigate }) => {
                         <td>{profile.id}</td>
                         <td>{profile.year || '-'}</td>
                         <td>{profile.import_number || '-'}</td>
-                                                <td>{profile.internal_number || '-'}</td>
+                        <td>{profile.internal_number || '-'}</td>
                         <td>
                           <span className="status-badge active">Активен</span>
                         </td>
                         <td>{getRealtimeStatusBadge(profile.realtime_status)}</td>
-                        <td>
-                          <button className="btn-icon btn btn-secondary" title="Привязать данные">
-                            🔗
-                          </button>
-                        </td>
                       </tr>
                     ))
                   )}
@@ -466,14 +445,14 @@ const AdminDashboard = ({ onNavigate }) => {
             </div>
 
             {/* Pagination */}
-            {pagination.total > pagination.limit && (
+            {!profilesError && !loadingProfiles && pagination.total > pagination.limit && (
               <div className="pagination">
                 <button
                   onClick={() => setPagination(prev => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
                   disabled={pagination.page === 1}
                   className="btn-secondary btn-sm btn"
                 >
-                  ← Назад
+                  Назад
                 </button>
                 <span className="pagination-info">
                   Страница {pagination.page} из {Math.ceil(pagination.total / pagination.limit)}
@@ -483,7 +462,7 @@ const AdminDashboard = ({ onNavigate }) => {
                   disabled={pagination.page >= Math.ceil(pagination.total / pagination.limit)}
                   className="btn-secondary btn-sm btn"
                 >
-                  Вперед →
+                  Далее
                 </button>
               </div>
             )}
@@ -494,31 +473,33 @@ const AdminDashboard = ({ onNavigate }) => {
         {activeTab === 'duplicates' && (
           <div className="duplicates-section">
             <div className="search-card">
-              <h3 className="section-title">🔍 Поиск дубликатов по {fieldLabel('sample_name', 'номеру воинской части')}</h3>
+              <h2 className="section-title">Поиск дубликатов</h2>
               <p className="section-description">
                 Введите {fieldLabel('sample_name', 'номер воинской части')} для поиска всех профилей с этим номером
               </p>
 
-              <div className="search-row">
+              <form className="search-row" onSubmit={event => { event.preventDefault(); handleFindDuplicates(); }}>
                 <input
                   type="text"
                   value={duplicateSearch}
                   onChange={(e) => setDuplicateSearch(e.target.value)}
                   placeholder={`Введите ${fieldLabel('sample_name', '№ в в/ч')}`}
                   className="search-input form-input"
-                  onKeyPress={(e) => e.key === 'Enter' && handleFindDuplicates()}
+                  aria-label={fieldLabel('sample_name', 'Номер в/ч')}
+                  disabled={searching}
                 />
                 <button
-                  onClick={handleFindDuplicates}
+                  type="submit" disabled={searching || !duplicateSearch.trim()}
                   className="btn-primary btn"
                 >
-                  Найти дубликаты
+                  {searching ? 'Идёт поиск…' : 'Найти дубликаты'}
                 </button>
-              </div>
+              </form>
+              {searchError && <div className="alert alert-error" role="alert">{searchError}</div>}
 
               {duplicateResults && (
                 <div className="results-section">
-                  <div className="results-header">
+                  <div className="results-header" role="status">
                     <h4>Найдено {duplicateResults.count} совпадений</h4>
                     <p>{fieldLabel('sample_name', 'Номер в/ч')}: <strong>{duplicateResults.military_unit_number}</strong></p>
                   </div>
@@ -543,9 +524,9 @@ const AdminDashboard = ({ onNavigate }) => {
                               <td>{dup.import_number || '-'}</td>
                               <td>
                                 {dup.is_active ? (
-                                  <span className="status-badge active">✓ Активный</span>
+                                  <span className="status-badge active">Активный</span>
                                 ) : (
-                                  <span className="status-badge inactive">✗ Деактивирован</span>
+                                  <span className="status-badge inactive">Деактивирован</span>
                                 )}
                               </td>
                               <td>{formatDateOnlyRu(dup.upload_date)}</td>
@@ -557,37 +538,6 @@ const AdminDashboard = ({ onNavigate }) => {
                   )}
                 </div>
               )}
-            </div>
-
-            {/* Export Section */}
-            <div className="export-card">
-              <h3 className="section-title">📥 Выгрузка данных</h3>
-
-              <div className="export-form">
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Период с:</label>
-                    <input type="date" className="form-control form-input" />
-                  </div>
-                  <div className="form-group">
-                    <label>Период по:</label>
-                    <input type="date" className="form-control form-input" />
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label>Тип отчета:</label>
-                  <select className="form-control form-select">
-                    <option>Сводный отчет по лаборатории</option>
-                    <option>Отчет по дубликатам</option>
-                    <option>{fieldLabel('import_number', 'Привоз') === 'ФИО' ? 'Отчёт по ФИО' : 'Отчет по привозам'}</option>
-                  </select>
-                </div>
-
-                <button className="btn-export btn btn-primary">
-                  📊 Сформировать Excel
-                </button>
-              </div>
             </div>
           </div>
         )}

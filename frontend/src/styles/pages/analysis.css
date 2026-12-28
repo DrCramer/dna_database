@@ -452,8 +452,7 @@
   flex: 1;
   height: 100%;
   min-height: 0;
-  background:
-    linear-gradient(180deg, var(--surface-app) 0%, var(--surface-page) 100%);
+  background: var(--surface-page);
   color: var(--text-primary);
   overflow: hidden; width: 100%; max-width: none;
 }
@@ -461,19 +460,12 @@
 /* Шапка */
 
 :where(.genotype-analysis-page) .analysis-header {
-  background: rgba(255, 255, 255, 0.82);
-  border-bottom: 1px solid var(--border-subtle);
-  padding: 20px 24px;
+  padding: var(--space-4) var(--page-padding-x);
   display: flex;
   flex-shrink: 0;
   justify-content: space-between;
   align-items: center;
-  box-shadow: var(--shadow-sm);
-  backdrop-filter: blur(8px);
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .analysis-header {
-  background: rgba(24, 35, 50, 0.82);
+  gap: var(--space-2);
 }
 
 :where(.genotype-analysis-page) .header-content h1 {
@@ -517,116 +509,45 @@
 /* Панель ввода */
 
 :where(.genotype-analysis-page) .input-panel {
-  margin: 5px 7px 5px;
+  margin-inline: var(--page-padding-x);
   flex-shrink: 0;
   background: var(--surface-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-xl);
-  padding: 0;
-  overflow: hidden;
-  transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-  position: relative;
-  box-shadow: var(--shadow-sm);
-}
-
-:where(.genotype-analysis-page) .input-panel.collapsed {
-  box-shadow: var(--shadow-md);
-}
-
-/* Анимация пульсации при автосворачивании */
-
-@keyframes ui-analysis-panel-collapse-pulse {
-  0% {
-    box-shadow: 0 0 0 0 rgba(94, 129, 244, 0.4);
-  }
-  50% {
-    box-shadow: 0 0 0 8px rgba(94, 129, 244, 0);
-  }
-  100% {
-    box-shadow: 0 0 0 0 rgba(94, 129, 244, 0);
-  }
-}
-
-:where(.genotype-analysis-page) .input-panel.auto-collapsing {
-  animation: ui-analysis-panel-collapse-pulse 0.6s ease-out;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
 }
 
 :where(.genotype-analysis-page) .panel-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  padding: 18px 24px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+
+:where(.genotype-analysis-page) .panel-header h2 {
+  flex: 1;
   margin: 0;
-  transition: all 0.3s ease;
-  background: linear-gradient(180deg, var(--surface-card) 0%, var(--surface-elevated) 100%);
-}
-
-:where(.genotype-analysis-page) .panel-header.clickable {
-  cursor: pointer;
-  user-select: none;
-}
-
-:where(.genotype-analysis-page) .panel-header.clickable:hover {
-  background: var(--bg-hover);
+  font-size: var(--font-size-lg);
 }
 
 :where(.genotype-analysis-page) .panel-title {
   display: flex;
+  width: 100%;
+  min-height: var(--control-height-sm);
   align-items: center;
-  gap: 12px;
-}
-
-:where(.genotype-analysis-page) .collapse-icon {
-  font-size: 14px;
-  color: var(--text-secondary);
-  transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1),
-              color 0.3s ease;
-  display: inline-block;
-  will-change: transform;
-}
-
-:where(.genotype-analysis-page) .collapse-icon.collapsed {
-  transform: rotate(-90deg);
-  color: var(--brand-primary);
-}
-
-:where(.genotype-analysis-page) .panel-header h3 {
-  margin: 0;
+  gap: var(--space-2);
   color: var(--text-primary);
-  font-size: var(--font-size-lg);
-  font-weight: var(--font-weight-bold);
-  transition: color 0.3s ease;
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
 }
 
-:where(.genotype-analysis-page) .panel-header.clickable:hover h3 {
-  color: var(--brand-primary);
-}
-
-:where(.genotype-analysis-page) .panel-actions {
-  display: flex;
-  gap: 8px;
-}
-
-/* Контент панели с анимацией */
+:where(.genotype-analysis-page) .panel-title:hover { color: var(--text-link); }
+:where(.genotype-analysis-page) .collapse-icon.collapsed { transform: rotate(-90deg); }
 
 :where(.genotype-analysis-page) .panel-content {
-  max-height: 2000px;
-  opacity: 1;
-  padding: 0 24px 20px 24px;
-  overflow: hidden;
-  transition: max-height 0.5s cubic-bezier(0.4, 0, 0.2, 1),
-              opacity 0.4s ease 0.05s,
-              padding 0.4s ease,
-              transform 0.5s cubic-bezier(0.4, 0, 0.2, 1);
-  transform: translateY(0);
-  transform-origin: top;
-}
-
-:where(.genotype-analysis-page) .panel-content.collapsed {
-  max-height: 0;
-  opacity: 0;
-  padding: 0 24px;
-  transform: translateY(-10px);
+  padding: var(--space-3);
+  max-height: 48dvh;
+  overflow: auto;
+  border-top: 1px solid var(--border-subtle);
 }
 
 :where(.genotype-analysis-page) .reference-profile-picker {
@@ -658,17 +579,9 @@
 
 :where(.genotype-analysis-page) .reference-info {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 16px;
-  margin-bottom: 20px;
-  transition: opacity 0.3s ease,
-              transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
-  transform: translateY(0);
-}
-
-:where(.genotype-analysis-page) .panel-content.collapsed .reference-info {
-  opacity: 0;
-  transform: translateY(-5px);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
 }
 
 :where(.genotype-analysis-page) .info-field {
@@ -699,13 +612,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(94px, 1fr));
   gap: 7px;
-  min-width: 1200px;
-  transition: opacity 0.3s ease 0.1s;
-}
-
-:where(.genotype-analysis-page) .panel-content.collapsed .loci-grid {
-  opacity: 0;
-  transition: opacity 0.2s ease;
+  min-width: 0;
 }
 
 :where(.genotype-analysis-page) .locus-cell {
@@ -718,7 +625,15 @@
 /* Скрытый чекбокс */
 
 :where(.genotype-analysis-page) .locus-checkbox {
-  display: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+:where(.genotype-analysis-page) .locus-header:focus-within {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }
 
 /* Заголовок локуса как кнопка */
@@ -760,11 +675,11 @@
   margin-bottom: 0px;
 }
 
-/* Поле ввода - узкое 30% */
+/* Показываем оба значения, включая дробные варианты. */
 
 :where(.genotype-analysis-page) .locus-cell input[type="text"] {
-  width: 30%;
-  min-width: 60px;
+  width: 100%;
+  min-width: 0;
   min-height: 38px;
   padding: 6px;
   font-size: var(--font-size-sm);
@@ -797,10 +712,11 @@
 
 :where(.genotype-analysis-page) .action-buttons {
   display: flex;
-  justify-content: center;
-  gap: 16px;
-  padding: 16px 24px;
+  justify-content: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--page-padding-x);
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 :where(.genotype-analysis-page) .action-split-button {
@@ -835,69 +751,23 @@
   margin-top: 12px;
 }
 
-:where(.genotype-analysis-page) .search-action-button {
-  width: auto;
-  border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 18%, var(--border-default));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--surface-card) 90%, var(--color-primary-light)), var(--surface-card));
-  box-shadow: var(--shadow-sm);
-  transition: transform var(--transition-base), box-shadow var(--transition-base), border-color var(--transition-base), background var(--transition-base);
-  color: var(--text-primary);
+:where(.genotype-analysis-page) .analysis-message {
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  margin: 0 var(--page-padding-x);
 }
 
-:where(.genotype-analysis-page) .search-action-button:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: var(--shadow-md);
-  border-color: color-mix(in srgb, var(--color-primary) 30%, var(--border-default));
+:where(.genotype-analysis-page) .profile-actions {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
 }
 
-:where(.genotype-analysis-page) .search-action-button:disabled {
-  opacity: 0.72;
-  transform: none;
-  box-shadow: none;
-}
-
-:where(.genotype-analysis-page) .search-action-button-primary {
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-primary) 12%, var(--surface-card)), var(--surface-card));
-}
-
-:where(.genotype-analysis-page) .search-action-button-warning {
-  border-color: color-mix(in srgb, var(--color-warning) 26%, var(--border-default));
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--color-warning) 12%, var(--surface-card)), var(--surface-card));
-}
-
-:where(.genotype-analysis-page) .search-action-button-full {
-  border-color: color-mix(in srgb, var(--color-success) 24%, var(--border-default));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--color-primary) 88%, white), color-mix(in srgb, var(--color-success) 82%, white));
-  color: var(--text-inverse);
-}
-
-:where(.genotype-analysis-page) .search-action-button-secondary {
-  border-color: var(--border-default);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--surface-card) 85%, var(--surface-muted)), var(--surface-card));
-}
-
-@media (max-width: 920px) {
-  :where(.genotype-analysis-page) .action-buttons {
-    gap: 12px;
-    padding: 16px;
-  }
-}
-
-/* Сообщения об ошибках */
-
-:where(.genotype-analysis-page) .error-message {
-  padding: 12px 20px;
-  background: var(--alert-error-bg);
-  color: var(--alert-error-text);
-  border-left: 4px solid var(--status-danger);
-  margin: 0 20px;
-  border-radius: 0 0 var(--radius-md) var(--radius-md);
+:where(.genotype-analysis-page) .comment-btn.has-comment {
+  color: var(--text-link);
+  background: var(--color-primary-light);
 }
 
 /* Вкладки */
@@ -906,7 +776,7 @@
   display: flex;
   flex-shrink: 0;
   gap: 8px;
-  padding: 20px 20px 0;
+  padding: var(--space-3) var(--page-padding-x);
   background: transparent;
   flex-wrap: wrap;
 }
@@ -930,10 +800,10 @@
 }
 
 :where(.genotype-analysis-page) .tab {
-  min-height: 42px;
-  padding: 0 18px;
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-3);
   border: 1px solid var(--border-default);
-  border-radius: 999px;
+  border-radius: var(--radius-md);
   background: var(--surface-card);
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
@@ -960,7 +830,6 @@
 
 :where(.genotype-analysis-page) .tab-filter-checkbox {
   margin: 0;
-  pointer-events: none;
   accent-color: var(--brand-primary);
 }
 
@@ -982,8 +851,8 @@
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-xl);
-  margin: 0 20px 20px;
-  padding: 16px;
+  margin: 0 var(--page-padding-x) var(--space-3);
+  padding: var(--space-2);
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
@@ -1223,6 +1092,16 @@
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+@media (max-width: 1024px), (max-height: 650px) {
+  .genotype-analysis-page { overflow: auto; }
+  :where(.genotype-analysis-page) .tab-content { flex: 1 0 55dvh; }
+  :where(.genotype-analysis-page) .header-subtitle { display: none; }
+  :where(.genotype-analysis-page) .action-buttons .btn { flex: 1 1 160px; }
+  :where(.genotype-analysis-page) .action-buttons .action-split-toggle { flex: none; }
+  :where(.genotype-analysis-page) .action-split-button,
+  :where(.genotype-analysis-page) .action-split-button-group { flex: 1 1 200px; }
 }
 
 /* Таблица данных с виртуализацией */
@@ -2400,236 +2279,79 @@
   background: var(--bg-card);
 }
 
-/* Адаптация таблицы для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .matches-table table {
-  background: #2a2a2a;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .matches-table th,
-:where(.genotype-analysis-page) .contamination-details-tab .matches-table td {
-  padding: 8px 12px;
+:where(.genotype-analysis-page) .contamination-details-tab .matches-table :is(th, td) {
+  padding: var(--space-2) var(--space-3);
   text-align: left;
-  border: 1px solid var(--border-color);
+  border: 1px solid var(--border-default);
   color: var(--text-primary);
-}
-
-/* Улучшенная контрастность для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .matches-table th,
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .matches-table td {
-  border: 1px solid #404040;
-  color: #e0e0e0;
 }
 
 :where(.genotype-analysis-page) .contamination-details-tab .matches-table th {
-  background: var(--bg-secondary);
-  font-weight: 600;
-  color: var(--text-primary);
+  background: var(--surface-muted);
+  font-weight: var(--font-weight-semibold);
 }
 
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .matches-table th {
-  background: #3a3a3a;
-  color: #e0e0e0;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .matches-table tbody tr {
-  transition: background 0.2s ease;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .matches-table tbody tr:hover {
+:where(.genotype-analysis-page) .contamination-details-tab .matches-table tbody tr:not(.critical-row, .strong-critical-row):hover {
   background: var(--bg-hover);
 }
 
-/* Цветовая подсветка строк - улучшенная для темной темы */
-
-:where(.genotype-analysis-page) .contamination-details-tab .critical-row {
+:where(.genotype-analysis-page) .contamination-details-tab .critical-row,
+:where(.genotype-analysis-page) .critical-alleles-group.normal {
   background: var(--alert-warning-bg);
-  border-left: 3px solid var(--color-warning);
 }
 
-:where(.genotype-analysis-page) .contamination-details-tab .critical-row td {
-  color: var(--text-primary);
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .strong-critical-row {
+:where(.genotype-analysis-page) .contamination-details-tab .strong-critical-row,
+:where(.genotype-analysis-page) .critical-alleles-group.strong {
   background: var(--alert-error-bg);
-  border-left: 3px solid var(--color-danger);
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .strong-critical-row td {
-  color: var(--text-primary);
-}
-
-/* Адаптация для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .critical-row {
-  background: linear-gradient(90deg, rgba(255, 193, 7, 0.15) 0%, rgba(58, 42, 26, 0.3) 100%);
-  border-left: 3px solid var(--color-warning);
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .critical-row td {
-  color: #ffd966;
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .strong-critical-row {
-  background: linear-gradient(90deg, rgba(220, 53, 69, 0.15) 0%, rgba(58, 26, 26, 0.3) 100%);
-  border-left: 3px solid var(--color-danger);
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .strong-critical-row td {
-  color: #ffb3b3;
 }
 
 :where(.genotype-analysis-page) .contamination-details-tab .match-alleles {
-  font-weight: 600;
-  color: var(--color-success);
+  font-weight: var(--font-weight-semibold);
+  color: var(--status-success);
 }
 
-/* Бейджи */
-
-:where(.genotype-analysis-page) .contamination-details-tab .badge {
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 500;
-  display: inline-block;
+:where(.genotype-analysis-page) .contamination-details-tab .badge,
+:where(.genotype-analysis-page) .critical-allele-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 3px var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  background: var(--status-neutral);
+  color: var(--text-inverse);
 }
 
-:where(.genotype-analysis-page) .contamination-details-tab .badge.strong-critical {
-  background: var(--color-danger);
-  color: white;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .badge.critical {
-  background: var(--color-warning);
-  color: var(--text-primary);
-}
-
-/* Улучшенная контрастность бейджей для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .contamination-details-tab .badge.critical {
-  background: var(--color-warning);
-  color: #1a1a1a;
-  font-weight: 600;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .badge.full-match {
-  background: var(--color-success);
-  color: white;
-}
-
-:where(.genotype-analysis-page) .contamination-details-tab .badge.normal {
-  background: var(--color-secondary);
-  color: white;
-}
-
-/* Стили для критических аллелей с разделением по ценности */
+:where(.genotype-analysis-page) .contamination-details-tab .badge.strong-critical,
+:where(.genotype-analysis-page) .critical-allele-badge.strong { background: var(--status-danger); }
+:where(.genotype-analysis-page) .contamination-details-tab .badge.critical,
+:where(.genotype-analysis-page) .critical-allele-badge.normal { background: var(--status-warning); }
+:where(.genotype-analysis-page) .contamination-details-tab .badge.full-match { background: var(--status-success); }
 
 :where(.genotype-analysis-page) .critical-alleles-container {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
-:where(.genotype-analysis-page) .critical-alleles-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-radius: 6px;
-  background: var(--bg-secondary);
-  border-left: 3px solid;
-}
-
-:where(.genotype-analysis-page) .critical-alleles-group.strong {
-  border-left-color: var(--color-danger);
-  background: var(--alert-error-bg);
-}
-
-:where(.genotype-analysis-page) .critical-alleles-group.normal {
-  border-left-color: var(--color-warning);
-  background: var(--alert-warning-bg);
-}
-
-/* Адаптация для темной темы */
-
-:where(.genotype-analysis-page) .critical-alleles-label {
-  font-weight: 600;
-  font-size: 13px;
-  min-width: 180px;
-  color: var(--text-primary);
-}
-
-:where(.genotype-analysis-page) .critical-alleles-group.strong .critical-alleles-label {
-  color: var(--alert-error-text);
-}
-
-:where(.genotype-analysis-page) .critical-alleles-group.normal .critical-alleles-label {
-  color: var(--alert-warning-text);
-}
-
-/* Улучшенная контрастность для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-alleles-group.strong .critical-alleles-label {
-  color: #ffb3b3;
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-alleles-group.normal .critical-alleles-label {
-  color: #ffd966;
-}
-
+:where(.genotype-analysis-page) .critical-alleles-group,
 :where(.genotype-analysis-page) .critical-alleles-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-}
-
-:where(.genotype-analysis-page) .critical-allele-badge {
-  padding: 4px 10px;
-  border-radius: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 
-:where(.genotype-analysis-page) .critical-allele-badge.strong {
-  background: var(--color-danger);
-  color: white;
-  box-shadow: 0 2px 4px rgba(220, 53, 69, 0.3);
+:where(.genotype-analysis-page) .critical-alleles-group {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
 }
 
-:where(.genotype-analysis-page) .critical-allele-badge.normal {
-  background: var(--color-warning);
+:where(.genotype-analysis-page) .critical-alleles-label {
+  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-sm);
   color: var(--text-primary);
-  box-shadow: 0 2px 4px rgba(255, 193, 7, 0.3);
-}
-
-/* Адаптация для темной темы */
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-alleles-group.strong {
-  background: linear-gradient(90deg, rgba(220, 53, 69, 0.2) 0%, rgba(58, 26, 26, 0.5) 100%);
-  border-left-color: #ff6b6b;
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-alleles-group.normal {
-  background: linear-gradient(90deg, rgba(255, 193, 7, 0.2) 0%, rgba(58, 42, 26, 0.5) 100%);
-  border-left-color: #ffd966;
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-allele-badge.strong {
-  background: linear-gradient(135deg, #ff6b6b 0%, #ff5252 100%);
-  color: #1a1a1a;
-  font-weight: 700;
-}
-
-[data-theme="dark"] :where(.genotype-analysis-page) .critical-allele-badge.normal {
-  background: linear-gradient(135deg, #ffd966 0%, #ffcc33 100%);
-  color: #1a1a1a;
-  font-weight: 700;
 }
 
 /* Специфичные стили для модального окна полного поиска - БЕЗ АНИМАЦИИ */

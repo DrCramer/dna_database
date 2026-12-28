@@ -1,5 +1,6 @@
 import { formatDateOnlyRu, formatDateRu } from '../../../../src/utils/dateFormatter';
 import UiIcon from '../Common/UiIcon';
+import PageHeader from '../Layout/PageHeader';
 import React from 'react';
 import ReactDOM from 'react-dom';
 import {
@@ -7,7 +8,6 @@ import {
   TaskListState,
   TaskPriorityBadge,
   TaskSortableHeader,
-  TaskStatsGrid,
   TaskStatusBadge
 } from './TaskPagePrimitives';
 
@@ -65,42 +65,25 @@ const TasksPageView = ({
 }) => {
   return (
     <div className="task-page">
-      <div className="page-header">
-        <div className="page-title-section">
-          <h1 className="page-title">
-            <UiIcon name="archive" />
-            <span>{readOnly ? 'Архив задач' : isManager ? 'Управление задачами' : 'Мои задачи'}</span>
-          </h1>
-          <p className="page-subtitle">
-            {readOnly ? 'История прежних задач. Для новой работы используйте личный массив.' : isManager ? 'Отслеживание и контроль задач отдела' : 'Список назначенных задач на анализ'}
-          </p>
-        </div>
-        <div className="header-actions">
+      <PageHeader
+        title={<><UiIcon name="archive" />{readOnly ? 'Архив задач' : isManager ? 'Управление задачами' : 'Мои задачи'}</>}
+        description={readOnly ? 'История прежних задач. Для новой работы используйте личный массив.' : isManager ? 'Отслеживание и контроль задач отдела' : 'Список назначенных задач на анализ'}
+        actions={<>
           {isManager && !readOnly && (
-            <button
-              onClick={() => onNavigate('/tasks/create')}
-              title="Создать новую задачу для аналитика"
-              className="nav-button btn btn-secondary"
-            >
-              ➕ Создать задачу
+            <button type="button" className="btn btn-primary" onClick={() => onNavigate('/tasks/create')}>
+              <UiIcon name="plus" /> Создать задачу
             </button>
           )}
-          <button
-            onClick={() => onNavigate('/dashboard')}
-            title="Вернуться на главную страницу"
-            className="nav-button btn btn-secondary"
-          >
-            На главную
+          <button type="button" className="btn btn-secondary" onClick={() => onNavigate('/dashboard')}>
+            <UiIcon name="back" /> {readOnly ? 'Мои генотипы' : 'На главную'}
           </button>
-        </div>
-      </div>
+        </>}
+      />
 
-      {isManager && <TaskStatsGrid stats={stats} />}
-
-      <TaskFilterBar filterStatus={filterStatus} onChange={setFilterStatus} />
+      <TaskFilterBar filterStatus={filterStatus} onChange={setFilterStatus} stats={isManager ? stats : null} />
 
       {error && (
-        <div className="alert alert-error task-filter-card">
+        <div className="alert alert-error" role="alert">
           <strong>Ошибка:</strong> {error}
         </div>
       )}
@@ -110,7 +93,7 @@ const TasksPageView = ({
           {loading || tasks.length === 0 ? (
             <TaskListState loading={loading} isEmpty={!loading && tasks.length === 0} />
           ) : (
-            <div className="table-container task-table-container">
+            <div className="table-container task-table-container" role="region" aria-label="Список задач" tabIndex={0}>
               <table className="table task-list-table">
                 <thead>
                   <tr>
@@ -232,8 +215,8 @@ const TasksPageView = ({
         <div className="task-modal-overlay" onClick={(e) => e.target === e.currentTarget && closeModal()}>
           <div className="task-modal-content modal-lg" onClick={(e) => e.stopPropagation()}>
             <div className="task-modal-header">
-              <h2 className="task-modal-title">📋 {selectedTask.title}</h2>
-              <button onClick={closeModal} className="task-modal-close" aria-label="Закрыть">✕</button>
+              <h2 className="task-modal-title">{selectedTask.title}</h2>
+              <button onClick={closeModal} className="task-modal-close" aria-label="Закрыть"><UiIcon name="close" /></button>
             </div>
 
             <div className="task-modal-section">
@@ -289,7 +272,6 @@ const TasksPageView = ({
                   title="Взять задачу в работу и начать загрузку генотипов"
                   className="btn btn-warning"
                 >
-                  <span>▶️</span>
                   <span>Взять в работу</span>
                 </button>
               )}
@@ -300,7 +282,6 @@ const TasksPageView = ({
                   title="Завершить задачу после загрузки всех генотипов"
                   className="btn btn-success"
                 >
-                  <span>✅</span>
                   <span>Завершить</span>
                 </button>
               )}
@@ -318,8 +299,8 @@ const TasksPageView = ({
         <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && closeCancelModal()}>
           <div className="modal-content modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="task-modal-title">❌ Отмена задачи</h3>
-              <button className="close-button" onClick={closeCancelModal} aria-label="Закрыть">✕</button>
+              <h3 className="task-modal-title">Отмена задачи</h3>
+              <button className="close-button" onClick={closeCancelModal} aria-label="Закрыть"><UiIcon name="close" /></button>
             </div>
             <div className="modal-body">
               <p className="task-modal-text with-gap">
@@ -356,8 +337,8 @@ const TasksPageView = ({
               <div className="dna-dot"></div><div className="dna-dot"></div><div className="dna-dot"></div><div className="dna-dot"></div>
               <div className="dna-dot"></div><div className="dna-dot"></div><div className="dna-dot"></div><div className="dna-dot"></div>
             </div>
-            <h2 className="dna-loading-title">🧬 Подтверждение задачи</h2>
-            <p className="dna-loading-message">Добавление генотипов в мастер массив...</p>
+            <h2 className="dna-loading-title">Подтверждение задачи</h2>
+            <p className="dna-loading-message">Добавление генотипов в мастер-массив...</p>
             <div className="dna-loading-dots">
               <div className="dna-loading-dot"></div>
               <div className="dna-loading-dot"></div>
@@ -381,7 +362,7 @@ const TasksPageView = ({
         >
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="task-modal-title">👤 Изменить исполнителя</h3>
+              <h3 className="task-modal-title">Изменить исполнителя</h3>
               <button
                 className="close-button"
                 onClick={() => {
@@ -449,8 +430,8 @@ const TasksPageView = ({
         <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowStartModalDirect(false)}>
           <div className="modal-content modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="task-modal-title">▶️ Взять задачу в работу</h3>
-              <button className="close-button" onClick={() => setShowStartModalDirect(false)} aria-label="Закрыть">✕</button>
+              <h3 className="task-modal-title">Взять задачу в работу</h3>
+              <button className="close-button" onClick={() => setShowStartModalDirect(false)} aria-label="Закрыть"><UiIcon name="close" /></button>
             </div>
             <div className="modal-body">
               <p className="task-modal-text with-gap">
@@ -482,8 +463,8 @@ const TasksPageView = ({
         <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowCompleteModalDirect(false)}>
           <div className="modal-content modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="task-modal-title">✅ Завершить задачу</h3>
-              <button className="close-button" onClick={() => setShowCompleteModalDirect(false)} aria-label="Закрыть">✕</button>
+              <h3 className="task-modal-title">Завершить задачу</h3>
+              <button className="close-button" onClick={() => setShowCompleteModalDirect(false)} aria-label="Закрыть"><UiIcon name="close" /></button>
             </div>
             <div className="modal-body">
               <p className="task-modal-text with-gap">
@@ -515,18 +496,18 @@ const TasksPageView = ({
         <div className="modal-overlay" onClick={(e) => e.target === e.currentTarget && setShowApproveModalDirect(false)}>
           <div className="modal-content modal-sm" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h3 className="task-modal-title">✅ Подтвердить задачу</h3>
-              <button className="close-button" onClick={() => setShowApproveModalDirect(false)} aria-label="Закрыть">✕</button>
+              <h3 className="task-modal-title">Подтвердить задачу</h3>
+              <button className="close-button" onClick={() => setShowApproveModalDirect(false)} aria-label="Закрыть"><UiIcon name="close" /></button>
             </div>
             <div className="modal-body">
               <p className="task-modal-text with-gap">
                 <strong className="task-modal-strong">Задача:</strong> {actionTask.title}
               </p>
               <p className="task-modal-text">
-                <strong className="task-modal-critical">⚠️ Критическое действие!</strong>
+                <strong className="task-modal-critical">Критическое действие!</strong>
               </p>
               <p className="task-modal-text">
-                Подтвердить задачу? Генотипы будут добавлены в мастер массив. Это действие нельзя отменить.
+                Подтвердить задачу? Генотипы будут добавлены в мастер-массив. Это действие нельзя отменить.
               </p>
             </div>
             <div className="modal-footer">

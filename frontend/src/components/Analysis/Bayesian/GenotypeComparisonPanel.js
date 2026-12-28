@@ -397,19 +397,6 @@ const GenotypeComparisonPanel = ({
 
     return (
         <div className="genotype-comparison-panel">
-            <div className="panel-header">
-                <h2>Сравнение генотипов</h2>
-                <div className="panel-controls">
-                    <button
-                        className="help-button btn btn-secondary btn-icon"
-                        onClick={() => onShowHelp('genotype-comparison')}
-                        title="Справка по сравнению генотипов"
-                    >
-                        ❓
-                    </button>
-                </div>
-            </div>
-
             <div className="panel-content">
                 {/* Comparison Type Selection */}
                 <section className="comparison-type-section">
@@ -424,7 +411,7 @@ const GenotypeComparisonPanel = ({
                                 onChange={(e) => handleComparisonTypeChange(e.target.value)}
                                 disabled={isProcessing}
                             />
-                            <span>Образец vs Образец</span>
+                            <span>Два образца</span>
                         </label>
 
                         <label className="radio-option">
@@ -436,7 +423,7 @@ const GenotypeComparisonPanel = ({
                                 onChange={(e) => handleComparisonTypeChange(e.target.value)}
                                 disabled={isProcessing}
                             />
-                            <span>Образец vs Эталон</span>
+                            <span>Образец и эталон</span>
                         </label>
 
                         <label className="radio-option">
@@ -459,8 +446,9 @@ const GenotypeComparisonPanel = ({
 
                     <div className="sample-selectors">
                         <div className="sample-selector-group">
-                            <label>Первый образец:</label>
+                            <label htmlFor="bayesian-first">Первый образец</label>
                             <SampleSelector
+                                inputId="bayesian-first"
                                 selectedSample={sample1}
                                 onSampleSelect={handleSample1Select}
                                 disabled={isProcessing}
@@ -470,8 +458,9 @@ const GenotypeComparisonPanel = ({
 
                         {comparisonType === 'sample-vs-sample' && (
                             <div className="sample-selector-group">
-                                <label>Второй образец:</label>
+                                <label htmlFor="bayesian-second">Второй образец</label>
                                 <SampleSelector
+                                    inputId="bayesian-second"
                                     selectedSample={sample2}
                                     onSampleSelect={handleSample2Select}
                                     disabled={isProcessing}
@@ -483,8 +472,9 @@ const GenotypeComparisonPanel = ({
 
                         {comparisonType === 'sample-vs-reference' && (
                             <div className="sample-selector-group">
-                                <label>Эталонный профиль:</label>
+                                <label htmlFor="bayesian-reference">Эталонный профиль</label>
                                 <SampleSelector
+                                    inputId="bayesian-reference"
                                     selectedSample={referenceProfile}
                                     onSampleSelect={handleReferenceSelect}
                                     disabled={isProcessing}

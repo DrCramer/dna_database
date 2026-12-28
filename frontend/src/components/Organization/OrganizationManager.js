@@ -1,3 +1,4 @@
+import ManagementDialog from '../Admin/ManagementDialog';
 import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import UiIcon from '../Common/UiIcon';
 import React, { useState, useEffect } from 'react';
@@ -33,7 +34,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
       });
 
       if (!response.ok) {
-        throw new Error('Failed to load organizations');
+        throw new Error('Не удалось загрузить организации');
       }
 
       const data = await response.json();
@@ -41,7 +42,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
       const orgsArray = data.data?.organizations || data.data || data;
       setOrganizations(Array.isArray(orgsArray) ? orgsArray : []);
     } catch (err) {
-      setError('Failed to load organizations: ' + err.message);
+      setError('Не удалось загрузить организации: ' + err.message);
       console.error('Error loading organizations:', err);
     } finally {
       setLoading(false);
@@ -52,7 +53,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
     e.preventDefault();
 
     if (!newOrganization.name) {
-      setError('Organization name is required');
+      setError('Введите название организации.');
       return;
     }
 
@@ -70,7 +71,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to create organization');
+        throw new Error(errorData.message || 'Не удалось создать организацию');
       }
 
       setNewOrganization({ name: '', description: '', settings: {} });
@@ -98,14 +99,14 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to update organization');
+        throw new Error(errorData.message || 'Не удалось обновить организацию');
       }
 
       setEditingOrg(null);
       setError(null);
       await loadOrganizations();
     } catch (err) {
-      setError('Failed to update organization: ' + err.message);
+      setError('Не удалось обновить организацию: ' + err.message);
       console.error('Error updating organization:', err);
     }
   };
@@ -127,20 +128,20 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
 
       if (!response.ok) {
         const errorData = await response.json();
-        throw new Error(errorData.message || 'Failed to deactivate organization');
+        throw new Error(errorData.message || 'Не удалось деактивировать организацию');
       }
 
       await loadOrganizations();
     } catch (err) {
-      setError('Failed to deactivate organization: ' + err.message);
+      setError('Не удалось деактивировать организацию: ' + err.message);
       console.error('Error deactivating organization:', err);
     }
   };
 
   if (!hasRole('admin')) {
     return (
-      <div className="access-denied">
-        <h3>🚫 Доступ запрещен</h3>
+      <div className="alert alert-error access-denied-state" role="alert">
+        <h3>Доступ запрещён</h3>
         <p>Вам нужны права Системного Администратора для управления организациями.</p>
       </div>
     );
@@ -148,9 +149,8 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
 
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="loading-spinner"></div>
-        <p>Загрузка организаций...</p>
+      <div className="organization-loading" role="status">
+        <p>Загрузка организаций…</p>
       </div>
     );
   }
@@ -163,7 +163,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
             <UiIcon name="building" />
             <span>Управление организациями</span>
           </h1>
-          <p className="page-subtitle">Эта страница позволит вам управлять организациями в системе.</p>
+          <p className="page-subtitle">Названия, отделы и статус организаций.</p>
         </div>
 
         <div className="header-actions">
@@ -172,7 +172,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
             className="create-organization-btn btn btn-primary"
           >
             <UiIcon name="plus" />
-            <span>{showCreateForm ? 'Отмена' : 'Создать организацию'}</span>
+            <span>Создать организацию</span>
           </button>
           {onNavigate && (
             <button
@@ -185,26 +185,21 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
         </div>
       </div>
 
-      {error && (
-        <div className="alert alert-error organization-alert">
+      {error && !showCreateForm && (
+        <div className="alert alert-error organization-alert" role="alert">
           {error}
         </div>
       )}
 
       {showCreateForm && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <div className="modal-header">
-              <h3 className="modal-title">Создать новую организацию</h3>
-              <button onClick={() => setShowCreateForm(false)} className="modal-close" aria-label="Закрыть">×</button>
-            </div>
-
+        <ManagementDialog title="Создать организацию" busy={isCreating} onClose={() => setShowCreateForm(false)}>
+            {error && <div className="alert alert-error" role="alert">{error}</div>}
             <form onSubmit={handleCreateOrganization}>
               <div className="form-section">
                 <div className="form-grid">
                   <div className="form-group">
-                    <label className="form-label required">Название организации</label>
-                    <input
+                    <label className="form-label required" htmlFor="org-create-name">Название организации</label>
+                    <input id="org-create-name"
                       type="text"
                       value={newOrganization.name}
                       onChange={(e) => setNewOrganization({ ...newOrganization, name: e.target.value })}
@@ -216,8 +211,8 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                   </div>
 
                   <div className="form-group">
-                    <label className="form-label">Описание</label>
-                    <input
+                    <label className="form-label" htmlFor="org-create-description">Описание</label>
+                    <input id="org-create-description"
                       type="text"
                       value={newOrganization.description}
                       onChange={(e) => setNewOrganization({ ...newOrganization, description: e.target.value })}
@@ -236,7 +231,6 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                   disabled={isCreating}
                   className="btn btn-secondary"
                 >
-                  <span>←</span>
                   <span>Отмена</span>
                 </button>
                 <button
@@ -244,13 +238,11 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                   disabled={isCreating}
                   className="btn btn-primary"
                 >
-                  <span>✓</span>
-                  <span>{isCreating ? 'Создание...' : 'Создать организацию'}</span>
+                  <span>{isCreating ? 'Создание…' : 'Создать организацию'}</span>
                 </button>
               </div>
             </form>
-          </div>
-        </div>
+        </ManagementDialog>
       )}
 
       <div className="organization-table-shell table-container">
@@ -273,23 +265,21 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                     {editingOrg === org.id ? (
                       <input
                         type="text"
-                        defaultValue={org.name}
+                        defaultValue={org.name} autoFocus aria-label="Название организации"
                         onBlur={(e) => handleUpdateOrganization(org.id, { name: e.target.value })}
-                        onKeyPress={(e) => {
-                          if (e.key === 'Enter') {
-                            handleUpdateOrganization(org.id, { name: e.target.value });
-                          }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.currentTarget.blur();
                         }}
                         className="inline-edit-input form-input"
                       />
                     ) : (
-                      <span
+                      <button type="button"
                         onClick={() => setEditingOrg(org.id)}
                         className="editable-text"
                         title="Нажмите для редактирования"
                       >
                         {org.name}
-                      </span>
+                      </button>
                     )}
                   </div>
                 </td>
@@ -298,7 +288,7 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                 </td>
                 <td>
                   <span className="dept-count">
-                    <span className="dept-icon">🏢</span>
+                    <UiIcon name="building" />
                     <span>{parseInt(org.department_count) || 0}</span>
                   </span>
                 </td>
@@ -315,33 +305,19 @@ const OrganizationManager = ({ hasRole, onNavigate }) => {
                 <td>
                   <div className="organization-actions">
                     <button
-                      className="organization-action-btn organization-action-view btn btn-secondary btn-icon btn-sm"
-                      title="Просмотр"
-                      onClick={() => console.log('View org:', org.id)}
-                    >
-                      <UiIcon name="eye" />
-                    </button>
-                    <button
                       className="organization-action-btn organization-action-edit btn btn-secondary btn-icon btn-sm"
-                      title="Редактировать"
+                      title="Редактировать" aria-label={'Редактировать · ' + org.name}
                       onClick={() => setEditingOrg(org.id)}
                     >
                       <UiIcon name="edit" />
                     </button>
-                    <button
-                      className="organization-action-btn organization-action-settings btn btn-secondary btn-icon btn-sm"
-                      title="Настройки"
-                      onClick={() => setError('Функция настроек пока не реализована')}
-                    >
-                      <UiIcon name="settings" />
-                    </button>
                     {org.is_active && (
                       <button
                         className="organization-action-btn organization-action-delete btn btn-secondary btn-icon btn-sm btn-outline-danger"
-                        title="Удалить"
+                        title="Деактивировать" aria-label={'Деактивировать · ' + org.name}
                         onClick={() => handleDeactivateOrganization(org.id)}
                       >
-                        <UiIcon name="delete" />
+                        <UiIcon name="block" />
                       </button>
                     )}
                   </div>

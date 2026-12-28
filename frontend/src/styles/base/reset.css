@@ -52,6 +52,7 @@ button {
   background: none;
   cursor: pointer;
   font-family: inherit;
+  color: inherit;
 }
 
 /* Убираем стандартные стили для инпутов */
@@ -103,4 +104,13 @@ html { overflow-x: clip; }
 :where(button, input, select, textarea) { max-width: 100%; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+
+::selection { color: var(--text-inverse); background: var(--brand-primary); }
+:where(input, textarea) { caret-color: var(--brand-primary); }
+:where(input[type="checkbox"], input[type="radio"]) { accent-color: var(--brand-primary); }
+:where(table, time, output) { font-variant-numeric: tabular-nums; }
+:where(summary, [role="tab"]):focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
 }

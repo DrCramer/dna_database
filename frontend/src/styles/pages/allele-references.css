@@ -15,3 +15,14 @@
 :where(.references-page) .references-fields { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 :where(.references-page) .references-card textarea.form-input { height: auto; }
 :where(.references-page) .table td:last-child > .btn { margin: 4px; }
+
+.references-page { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.references-page .references-card > summary { cursor: pointer; font-weight: 600; }
+.references-page .references-card[open] > summary { margin-bottom: var(--space-3); }
+.references-page .references-actions > * { min-width: 0; max-width: 100%; }
+.references-page .references-actions input[type=file] { max-width: 100%; }
+.references-page .btn { white-space: normal; }
+.references-page .references-actions > select { width: min(100%, 420px); }
+@media (max-width: 640px) {
+  .references-page .references-card { padding: var(--space-4); }
+}

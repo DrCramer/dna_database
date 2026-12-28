@@ -7,6 +7,7 @@ import { formatDateRu } from '../../../../../src/utils/dateFormatter';
  * Requirements: 9.1 - Sample selection interface
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useProfileFieldLabel } from '../../../hooks/useProfileFieldLabel';
 
@@ -56,12 +57,13 @@ const highlightSearchTerm = (text, searchTerm) => {
 
     return parts.map((part, index) =>
         regex.test(part) ?
-            React.createElement('mark', { key: index, style: { backgroundColor: '#fff3cd', padding: '0 2px' } }, part) :
+            <mark key={index}>{part}</mark> :
             part
     );
 };
 
 const SampleSelector = ({
+    inputId,
     selectedSample,
     onSampleSelect,
     disabled = false,
@@ -74,12 +76,24 @@ const SampleSelector = ({
     const [filteredSamples, setFilteredSamples] = useState([]);
     const [searchTerm, setSearchTerm] = useState('');
     const [isLoading, setIsLoading] = useState(false);
+    const [loadError, setLoadError] = useState('');
     const [showDropdown, setShowDropdown] = useState(false);
+
+    const [activeIndex, setActiveIndex] = useState(-1);
+    const listId = inputId + '-options';
 
     // Refs for dynamic positioning
     const selectorRef = useRef(null);
     const dropdownRef = useRef(null);
-    const inputRef = useRef(null);
+    useEffect(() => {
+        setActiveIndex(-1);
+    }, [filteredSamples]);
+
+    useEffect(() => {
+        if (showDropdown && activeIndex >= 0) {
+            document.getElementById(listId + '-' + activeIndex)?.scrollIntoView({ block: 'nearest' });
+        }
+    }, [activeIndex, listId, showDropdown]);
 
     // Dynamic dropdown positioning function
     const positionDropdown = useCallback(() => {
@@ -124,21 +138,6 @@ const SampleSelector = ({
             dropdownElement.style.left = '20px';
             dropdownElement.style.width = `${Math.min(rect.width, viewportWidth - 40)}px`;
         }
-
-        console.log('Dropdown positioned:', {
-            spaceBelow,
-            spaceAbove,
-            direction: spaceBelow >= 200 || spaceBelow > spaceAbove ? 'down' : 'up',
-            rect: rect,
-            styles: {
-                position: dropdownElement.style.position,
-                top: dropdownElement.style.top,
-                bottom: dropdownElement.style.bottom,
-                left: dropdownElement.style.left,
-                width: dropdownElement.style.width,
-                maxHeight: dropdownElement.style.maxHeight
-            }
-        });
     }, []);
 
     // Update dropdown position when it's shown
@@ -163,27 +162,17 @@ const SampleSelector = ({
         }
     }, [showDropdown, positionDropdown]);
 
-    // Mock sample data - in real app would come from API
-    const mockSamples = [
-        { id: 'S001', name: 'Образец 001', sampleName: 'Sample_001_Test', privoz: 'Привоз_А1', type: 'regular', date: formatDate('2024-01-15T10:30:00Z'), quality: 'high' },
-        { id: 'S002', name: 'Образец 002', sampleName: 'Sample_002_Test', privoz: 'Привоз_Б2', type: 'regular', date: formatDate('2024-01-16T14:20:00Z'), quality: 'medium' },
-        { id: 'S003', name: 'Образец 003', sampleName: 'Sample_003_Test', privoz: 'Привоз_В3', type: 'regular', date: formatDate('2024-01-17T09:15:00Z'), quality: 'high' },
-        { id: 'REF001', name: 'Эталон 001', sampleName: 'Reference_001', privoz: 'Эталон_Привоз1', type: 'reference', date: formatDate('2024-01-10T16:45:00Z'), quality: 'high' },
-        { id: 'REF002', name: 'Эталон 002', sampleName: 'Reference_002', privoz: 'Эталон_Привоз2', type: 'reference', date: formatDate('2024-01-11T11:30:00Z'), quality: 'high' },
-        { id: 'S004', name: 'Образец 004', sampleName: 'Sample_004_Test', privoz: 'Привоз_Г4', type: 'regular', date: formatDate('2024-01-18T13:25:00Z'), quality: 'low' },
-        { id: 'S005', name: 'Образец 005', sampleName: 'Sample_005_Test', privoz: 'Привоз_Д5', type: 'regular', date: formatDate('2024-01-19T08:40:00Z'), quality: 'medium' },
-        { id: 'S006', name: 'Образец 006', sampleName: 'Sample_006_Test', privoz: 'Привоз_Е6', type: 'regular', date: formatDate('2024-01-20T15:10:00Z'), quality: 'high' }
-    ];
-
     // Load samples from database using accessible profiles API
     useEffect(() => {
+        const controller = new AbortController();
+        setIsLoading(true);
+        setLoadError('');
         const loadSamples = async () => {
-            setIsLoading(true);
             try {
                 // Get auth token from localStorage
                 const token = localStorage.getItem('token');
                 if (!token) {
-                    console.error('No auth token found - user needs to login');
+                    setLoadError('Войдите в систему для загрузки образцов.');
                     setSamples([]);
                     return;
                 }
@@ -197,39 +186,17 @@ const SampleSelector = ({
                     apiUrl = '/api/profiles/accessible?limit=100';
                 }
 
-                console.log('=== SampleSelector Debug ===');
-                console.log('Search term:', searchTerm);
-                console.log('API URL:', apiUrl);
-                console.log('Token present:', !!token);
-                console.log('Token preview:', token ? token.substring(0, 50) + '...' : 'none');
-
                 const response = await fetch(apiUrl, {
+                    signal: controller.signal,
                     headers: {
                         'Authorization': `Bearer ${token}`,
                         'Content-Type': 'application/json'
                     }
                 });
 
-                console.log('API Response status:', response.status);
-                console.log('API Response ok:', response.ok);
-
                 if (response.ok) {
                     const data = await response.json();
                     const profiles = data.profiles || data || [];
-
-                    console.log('=== SampleSelector API Success ===');
-                    console.log('Profiles count:', profiles.length);
-                    console.log('Total accessible profiles:', data.pagination?.total || profiles.length);
-
-                    if (profiles.length > 0) {
-                        console.log('First profile structure:', profiles[0]);
-                        console.log('First profile sample_name:', profiles[0].sample_name);
-                        console.log('First profile internal_number:', profiles[0].internal_number);
-                        console.log('First profile import_number:', profiles[0].import_number || profiles[0].privoz);
-                    } else {
-                        console.warn('API returned empty profiles array');
-                        console.log('Full API response:', data);
-                    }
 
                     // Convert API data to our format
                     const convertedSamples = profiles.map(profile => {
@@ -266,51 +233,22 @@ const SampleSelector = ({
                             }
                         };
 
-                        // Логируем конвертированный образец для отладки
-                        if (profile.internal_number || profile.sample_name || profile.privoz) {
-                            console.log('Converted sample with data:', {
-                                id: converted.id,
-                                name: converted.name, // Понятное имя для пользователя
-                                sampleName: converted.sampleName, // Сгенерированный ID (скрыт от пользователя)
-                                internalNumber: converted.internalNumber, // Оригинальный номер
-                                privoz: converted.privoz,
-                                original_internal_number: profile.internal_number,
-                                original_sample_name: profile.sample_name,
-                                original_privoz: profile.privoz
-                            });
-                        }
-
                         return converted;
                     });
 
-                    console.log('Converted samples count:', convertedSamples.length);
-                    console.log('Samples with sampleName:', convertedSamples.filter(s => s.sampleName).length);
-                    console.log('Samples with import_number:', convertedSamples.filter(s => s.import_number).length);
-
                     setSamples(convertedSamples);
-                } else if (response.status === 401) {
-                    console.error('=== SampleSelector Auth Error ===');
-                    console.error('Authentication failed - token expired or invalid');
-                    console.error('Response status:', response.status);
-                    const errorText = await response.text();
-                    console.error('Error response:', errorText);
-                    // Не используем mock данные при ошибке авторизации
-                    setSamples([]);
                 } else {
-                    console.warn('=== SampleSelector API Error ===');
-                    console.warn(`API request failed with status ${response.status}`);
-                    const errorData = await response.text();
-                    console.warn('Error response:', errorData);
+                    setLoadError(response.status === 401
+                        ? 'Сессия истекла. Войдите в систему ещё раз.'
+                        : 'Не удалось загрузить образцы. Повторите поиск.');
                     setSamples([]);
                 }
-            } catch (error) {
-                console.error('=== SampleSelector Network Error ===');
-                console.error('Failed to load samples:', error);
-                console.error('Error details:', error.message);
-                // Не используем mock данные при ошибках сети
+            } catch {
+                if (controller.signal.aborted) return;
+                setLoadError('Не удалось загрузить образцы. Проверьте соединение и повторите поиск.');
                 setSamples([]);
             } finally {
-                setIsLoading(false);
+                if (!controller.signal.aborted) setIsLoading(false);
             }
         };
 
@@ -319,7 +257,10 @@ const SampleSelector = ({
             loadSamples();
         }, searchTerm ? 300 : 0); // 300ms delay for search, immediate for initial load
 
-        return () => clearTimeout(timeoutId);
+        return () => {
+            clearTimeout(timeoutId);
+            controller.abort();
+        };
     }, [searchTerm]); // Re-run when search term changes
 
     // Filter samples based on type filter, exclusions, and client-side search
@@ -360,6 +301,7 @@ const SampleSelector = ({
         onSampleSelect(sample);
         setShowDropdown(false);
         setSearchTerm('');
+        setActiveIndex(-1);
     }, [onSampleSelect]);
 
     // Handle input focus
@@ -369,10 +311,25 @@ const SampleSelector = ({
         }
     }, [disabled]);
 
-    // Handle input blur (with delay to allow clicks)
-    const handleInputBlur = useCallback(() => {
-        setTimeout(() => setShowDropdown(false), 200);
-    }, []);
+    const handleInputKeyDown = (event) => {
+        if (event.key === 'Escape' && showDropdown) {
+            event.stopPropagation();
+            setShowDropdown(false);
+            setActiveIndex(-1);
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            setShowDropdown(true);
+            if (!isLoading && filteredSamples.length) {
+                const last = filteredSamples.length - 1;
+                setActiveIndex(previous => event.key === 'ArrowDown'
+                    ? Math.min(last, previous + 1)
+                    : previous < 0 ? last : Math.max(0, previous - 1));
+            }
+        } else if (event.key === 'Enter' && showDropdown && !isLoading && filteredSamples[activeIndex]) {
+            event.preventDefault();
+            handleSampleClick(filteredSamples[activeIndex]);
+        }
+    };
 
     // Handle dropdown click outside
     useEffect(() => {
@@ -402,10 +359,10 @@ const SampleSelector = ({
     // Get quality indicator color
     const getQualityColor = (quality) => {
         switch (quality) {
-            case 'high': return '#2d8f2d';
-            case 'medium': return '#f39c12';
-            case 'low': return '#e74c3c';
-            default: return '#95a5a6';
+            case 'high': return 'var(--status-success)';
+            case 'medium': return 'var(--status-warning)';
+            case 'low': return 'var(--status-danger)';
+            default: return 'var(--text-secondary)';
         }
     };
 
@@ -414,14 +371,22 @@ const SampleSelector = ({
             <div className={`sample-selector ${disabled ? 'disabled' : ''}`} ref={selectorRef}>
                 <div className="selector-input-container input-group">
                     <input
-                        ref={inputRef}
+                        id={inputId}
+                        role="combobox"
+                        aria-expanded={showDropdown}
+                        aria-controls={showDropdown ? listId : undefined}
+                        aria-activedescendant={showDropdown && !isLoading && filteredSamples[activeIndex] ? listId + '-' + activeIndex : undefined}
+                        aria-autocomplete="list"
+                        autoComplete="off"
                         type="text"
                         className="selector-input form-input"
                         placeholder={selectedSample ? selectedSample.name : fieldLabel('internal_number', placeholder)}
                         value={searchTerm}
                         onChange={handleSearchChange}
                         onFocus={handleInputFocus}
-                        onBlur={handleInputBlur}
+                        onClick={handleInputFocus}
+                        onKeyDown={handleInputKeyDown}
+                        onBlur={() => { setShowDropdown(false); setActiveIndex(-1); }}
                         disabled={disabled}
                     />
 
@@ -432,11 +397,11 @@ const SampleSelector = ({
                             disabled={disabled}
                             title="Очистить выбор"
                         >
-                            ✕
+                            <UiIcon name="close" />
                         </button>
                     )}
 
-                    <div className="dropdown-arrow">▼</div>
+                    <UiIcon name="chevron" className="sample-chevron" />
                 </div>
 
                 {/* Selected Sample Info */}
@@ -446,12 +411,12 @@ const SampleSelector = ({
                             <span className="sample-id">{selectedSample.name}</span> {/* Понятное имя пользователя */}
                             {selectedSample.sampleName && selectedSample.sampleName.trim() && (
                                 <span className="sample-name-tech" title="Техническое имя образца">
-                                    📋 {selectedSample.sampleName}
+                                    <UiIcon name="file" /> {selectedSample.sampleName}
                                 </span>
                             )}
                             {selectedSample.import_number && selectedSample.import_number.trim() && (
                                 <span className="sample-privoz" title="Привоз">
-                                    🚚 {selectedSample.import_number}
+                                    Привоз {selectedSample.import_number}
                                 </span>
                             )}
                             <span className="sample-date">{selectedSample.date}</span>
@@ -465,23 +430,25 @@ const SampleSelector = ({
                 )}
             </div>
 
-            {/* Dropdown List - Rendered as Portal */}
             {showDropdown && (
-                <div className="selector-dropdown" ref={dropdownRef}>
+                <div className="selector-dropdown" ref={dropdownRef} id={listId} role="listbox" aria-label="Образцы" aria-busy={isLoading} onMouseDown={event => event.preventDefault()}>
                     {isLoading ? (
                         <div className="dropdown-loading">Загрузка образцов...</div>
+                    ) : loadError ? (
+                        <div className="dropdown-empty" role="alert">{loadError}</div>
                     ) : filteredSamples.length === 0 ? (
                         <div className="dropdown-empty">
-                            {searchTerm ? 'Образцы не найдены' :
-                             !localStorage.getItem('token') ? 'Войдите в систему для загрузки образцов' :
-                             'Нет доступных образцов'}
+                            {searchTerm ? 'Образцы не найдены' : 'Нет доступных образцов'}
                         </div>
                     ) : (
                         <div className="dropdown-list">
-                            {filteredSamples.map(sample => (
+                            {filteredSamples.map((sample, index) => (
                                 <div
                                     key={sample.id}
-                                    className={`dropdown-item ${selectedSample?.id === sample.id ? 'selected' : ''}`}
+                                    id={listId + '-' + index}
+                                    role="option"
+                                    aria-selected={selectedSample?.id === sample.id}
+                                    className={`dropdown-item ${selectedSample?.id === sample.id ? 'selected' : ''} ${index === activeIndex ? 'is-focused' : ''}`}
                                     onClick={() => handleSampleClick(sample)}
                                 >
                                     <div className="sample-info">
@@ -499,12 +466,12 @@ const SampleSelector = ({
                                             </span>
                                             {sample.sampleName && sample.sampleName.trim() && (
                                                 <span className="sample-name-tech" title="Техническое имя образца">
-                                                    📋 {searchTerm ? highlightSearchTerm(sample.sampleName, searchTerm) : sample.sampleName}
+                                                    <UiIcon name="file" /> {searchTerm ? highlightSearchTerm(sample.sampleName, searchTerm) : sample.sampleName}
                                                 </span>
                                             )}
                                             {sample.import_number && sample.import_number.trim() && (
                                                 <span className="sample-privoz" title="Привоз">
-                                                    🚚 {searchTerm ? highlightSearchTerm(sample.import_number, searchTerm) : sample.import_number}
+                                                    Привоз {searchTerm ? highlightSearchTerm(sample.import_number, searchTerm) : sample.import_number}
                                                 </span>
                                             )}
                                             <span className="sample-date">{sample.date}</span>

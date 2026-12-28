@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import React, { useEffect, useRef, useState } from 'react';
 
 const stages = [['internal', 'В личном массиве'], ['colleagues', 'В личных массивах сотрудников'], ['master', 'В мастер-массиве'], ['staff', 'Контаминации сотрудников']];
@@ -26,12 +27,12 @@ export default function WorkspaceSearchProgress({ progress, selectedCount, onCan
           : stageIndex >= 0 ? 'Сравниваем профили' : 'Подготавливаем запуск поиска';
   return <dialog className="workspace-editor-dialog workspace-search-dialog" ref={dialog} aria-labelledby="workspace-search-title" aria-describedby="workspace-search-detail"
     onCancel={event => { event.preventDefault(); if (cancellable) onCancel(); }}>
-    <div className="workspace-search-header"><span className="workspace-search-symbol" aria-hidden="true">🧬</span><div><h2 id="workspace-search-title">Полный поиск генотипов</h2><p>{selectedCount.toLocaleString('ru-RU')} объектов выбрано</p></div></div>
+    <div className="workspace-search-header"><span className="workspace-search-symbol" aria-hidden="true"><UiIcon name="search" /></span><div><h2 id="workspace-search-title">Полный поиск генотипов</h2><p>{selectedCount.toLocaleString('ru-RU')} объектов выбрано</p></div></div>
     <div className="workspace-search-body">
       <div className="workspace-search-caption" role="status" aria-live="polite"><strong>{caption}</strong><span>{stageIndex >= 0 && stageIndex < stages.length ? `Этап ${stageIndex + 1} из ${stages.length}` : 'Полный поиск'}</span></div>
       <progress className="workspace-search-progress" max="100" value={percent} aria-label="Прогресс текущего этапа" />
       <div className="workspace-search-counts"><span id="workspace-search-detail">{determinate ? `${progress.completed.toLocaleString('ru-RU')} из ${progress.total.toLocaleString('ru-RU')} ${progress.unit === 'candidates' ? 'кандидатов' : progress.unit === 'changes' ? 'изменений' : 'объектов'}` : statusText}</span><strong>{determinate ? `${percent}%` : '…'}</strong></div>
-      <ol className="workspace-search-stages">{stages.map(([key, label], index) => <li key={key} data-state={index < stageIndex ? 'done' : index === stageIndex ? 'current' : 'pending'}><span aria-hidden="true">{index < stageIndex ? '✓' : index + 1}</span><div>{label}<small>{index < stageIndex ? 'Завершено' : index === stageIndex ? queued ? 'В очереди' : 'Выполняется' : 'Следующий этап'}</small></div></li>)}</ol>
+      <ol className="workspace-search-stages">{stages.map(([key, label], index) => <li key={key} data-state={index < stageIndex ? 'done' : index === stageIndex ? 'current' : 'pending'}><span aria-hidden="true">{index < stageIndex ? <UiIcon name="check" /> : index + 1}</span><div>{label}<small>{index < stageIndex ? 'Завершено' : index === stageIndex ? queued ? 'В очереди' : 'Выполняется' : 'Следующий этап'}</small></div></li>)}</ol>
     </div>
     <div className="workspace-editor-footer"><span>Прошло {Math.floor(elapsed / 60).toString().padStart(2,'0')}:{(elapsed % 60).toString().padStart(2,'0')}</span><button type="button" className="btn btn-secondary" disabled={!cancellable} onClick={onCancel}>{cancelling ? 'Отменяем…' : 'Отменить поиск'}</button></div>
   </dialog>;

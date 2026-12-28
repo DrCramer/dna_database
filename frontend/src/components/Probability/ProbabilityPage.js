@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -124,6 +125,7 @@ function Workspace({ departmentId }) {
   }
   function reset(){if(Object.values(profiles).some(Boolean)&&!readOnly&&!window.confirm('Начать новый расчёт? Текущий несохранённый ввод будет очищен.'))return;setProfiles({});setFiles([]);setTargetRole(roles[mode][0]);setResult(null);setReadOnly(false);setSelection({});setExtraLoci([]);setError('');setNotice('');}
   return <section className="probability-page" aria-label="Расчёт вероятности" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}} onDrop={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}>
+    <h1 className="probability-sr-only">Расчёт вероятности</h1>
     <div className="probability-toolbar">
       <div className="probability-modes" role="tablist" aria-label="Режим расчёта">{Object.keys(roles).map(m=><button key={m} id={'probability-tab-'+m} role="tab" aria-controls="probability-panel" tabIndex={mode===m?0:-1} className={'probability-tab'+(mode===m?' is-active':'')} disabled={busy||readOnly} aria-selected={mode===m} onKeyDown={e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const names=Object.keys(roles),index=names.indexOf(m);const next=e.key==='Home'?names[0]:e.key==='End'?names[names.length-1]:names[(index+(e.key==='ArrowRight'?1:-1)+names.length)%names.length];setMode(next);setTargetRole(roles[next][0]);invalidate();document.getElementById('probability-tab-'+next)?.focus();}} onClick={()=>{setMode(m);setTargetRole(roles[m][0]);invalidate();}}>{m}</button>)}</div>
       <button className="btn btn-secondary" onClick={reset} disabled={busy}>Новый расчёт</button>
@@ -142,14 +144,14 @@ function Workspace({ departmentId }) {
       <input aria-label="Добавить локус" list="probability-loci" placeholder="Локус" value={newLocus} onChange={e=>setNewLocus(e.target.value)} disabled={readOnly||busy}/><datalist id="probability-loci">{config?.loci.filter(l=>isProbabilityLocus(l,mode)).map(l=><option key={l} value={l}/>)}</datalist><button className="btn btn-secondary" disabled={readOnly||busy||!newLocus.trim()} onClick={()=>{const name=detector.getCanonicalLocusName(newLocus)||newLocus.trim();setExtraLoci(v=>[...new Set([...v,name])]);setNewLocus('');invalidate();}}>Добавить</button>
       <button className="btn btn-secondary" aria-pressed={showDetails} onClick={()=>setShowDetails(v=>!v)}>Частоты и LR</button>
     </div>
-    {singleIdent&&<p className="probability-input-note">Две колонки — аллели одного объекта. Одиночная аллель и запись вида 30,* учитываются как гомозиготная пара; исходная запись сохраняется.</p>}
-    {mode==='TRIO'&&<p className="probability-input-note">Отцовская аллель учитывает все три генотипа; «или» — два совместимых варианта.</p>}
-    {editableRows.length>0 ? <div className={'probability-table-scroll'+(singleIdent?' probability-ident-scroll':'')}><table className={'probability-loci-table'+(singleIdent?' probability-ident-table':'')+(showDetails?' probability-table-details':'')}>
+    {singleIdent&&<p className="probability-input-note">Две колонки — аллели одного объекта. Одиночная аллель и запись вида 30,* учитываются как гомозиготная пара. Исходная запись сохраняется.</p>}
+    {mode==='TRIO'&&<p className="probability-input-note">Отцовская аллель определяется по трём генотипам. «Или» означает два совместимых варианта.</p>}
+    {editableRows.length>0 ? <div role="region" aria-label="Локусы и аллели" tabIndex={0} className={'probability-table-scroll'+(singleIdent?' probability-ident-scroll':'')}><table className={'probability-loci-table'+(singleIdent?' probability-ident-table':'')+(showDetails?' probability-table-details':'')}>
       <colgroup><col className="probability-col-check"/><col className="probability-col-locus"/>
         {singleIdent?[0,1].map(i=><col className="probability-col-allele" key={i}/>):activeRoles.map(role=><col className="probability-col-genotype" key={role}/>)}
         {mode==='TRIO'&&<col className="probability-col-paternal"/>}{showDetails&&<><col className="probability-col-frequency"/><col className="probability-col-value"/></>}<col className="probability-col-status"/>
       </colgroup><thead><tr>
-      <th>✓</th><th>Локус</th>{singleIdent?[0,1].map(i=><th key={i} aria-label={'Аллель '+(i+1)}/>):activeRoles.map(r=><th key={r}>{labels[r]}</th>)}
+      <th aria-label="Учитывать"><UiIcon name="check" /></th><th>Локус</th>{singleIdent?[0,1].map(i=><th key={i} aria-label={'Аллель '+(i+1)}/>):activeRoles.map(r=><th key={r}>{labels[r]}</th>)}
       {mode==='TRIO'&&<th>Отцовская аллель ребёнка</th>}{showDetails&&<><th>Частоты p/q</th><th>{mode==='IDENT'?'1/Q':'LR'}</th></>}<th>Статус</th>
     </tr></thead><tbody>{editableRows.map(row=><tr key={row.locus} className={row.selectable?'':'probability-noncalculating'}>
       <td><input type="checkbox" aria-label={'Учитывать '+row.locus} checked={enabled(row.locus)} disabled={!row.selectable||busy||readOnly} onChange={e=>{const on=e.target.checked;setSelection(prev=>({...prev,[mode]:{...prev[mode],[row.locus]:on}}));invalidate();}}/></td><th scope="row">{row.locus}</th>
@@ -159,20 +161,20 @@ function Workspace({ departmentId }) {
         :activeRoles.map(role=><td key={role}><input aria-label={labels[role]+': '+row.locus} value={typeof profiles[role]?.manualOverrides?.[row.locus]==='string'?profiles[role].manualOverrides[row.locus]:(profiles[role]?.loci[row.locus]||[]).join(',')} disabled={!profiles[role]||busy||readOnly} onChange={e=>edit(role,row.locus,e.target.value)} title="Изменяется только копия для расчёта"/></td>)}
       {mode==='TRIO'&&<PaternalAllele row={row}/>}
       {showDetails&&<><td className="probability-frequency">{row.frequencies?.length?row.frequencies.map(f=><span key={f.allele}>{f.allele}: {f.value.toFixed(4)}{f.origin==='locus_minimum'?'*':''}</span>):'—'}</td><td title={row.formula}>{row.value!=null?row.value.toExponential(6):'—'}</td></>}<td className="probability-row-status" title={row.message}>{row.message||(!row.selectable?'Не рассчитывается':!filled(row.locus)?'Неполные генотипы':'—')}</td>
-    </tr>)}{!editableRows.length&&<tr><td colSpan={(singleIdent?2:activeRoles.length)+3+(mode==='TRIO'?1:0)+(showDetails?2:0)}>Загрузите TXT в нужный блок или добавьте локус для ручного ввода.</td></tr>}</tbody></table></div> : <div className="probability-empty-state"><span className="probability-empty-glyph" aria-hidden="true">≡</span><strong>Локусы появятся после выбора образцов</strong><p>Загрузите TXT и назначьте участников. Для ручного ввода добавьте локус выше.</p></div>}
+    </tr>)}{!editableRows.length&&<tr><td colSpan={(singleIdent?2:activeRoles.length)+3+(mode==='TRIO'?1:0)+(showDetails?2:0)}>Загрузите TXT или добавьте локус для ручного ввода.</td></tr>}</tbody></table></div> : <div className="probability-empty-state"><span className="probability-empty-glyph" aria-hidden="true"><UiIcon name="grid" /></span><strong>Локусы появятся после выбора образцов</strong><p>Загрузите TXT и назначьте участников. Для ручного ввода добавьте локус выше.</p></div>}
     </section>
     <aside className="probability-result-workspace" aria-label="Результат расчёта">
       <div className="probability-section-heading"><h2><span className="probability-step">3</span>Результат расчёта</h2><span className="probability-count">{readOnly?'Сохранён':'Предпросмотр A4'}</span></div>
       <div className="probability-results-actions">
         <button className="btn btn-primary" disabled={busy||!complete||!config||readOnly} onClick={()=>run(()=>compute())}>{busy?'Обработка…':'Рассчитать'}</button>
         <button className="btn btn-secondary" disabled={busy||!complete||readOnly||!config} onClick={()=>run(()=>compute(true))}>Сохранить</button>
-        <button className="btn btn-secondary" disabled={!result?.report||busy} onClick={()=>run(()=>image())}>PNG</button>
+        <button className="btn btn-secondary" disabled={!result?.report||busy} onClick={()=>run(()=>image())} aria-label="Скачать результат в PNG">PNG</button>
         <button className="btn btn-secondary" disabled={!result?.summary||busy} onClick={()=>run(async()=>{const response=readOnly?await request('/calculations/'+result.id+'/export?format=xlsx'):await request('/export',{method:'POST',body:JSON.stringify(payload())});downloadBlob(await response.blob(),probabilityExportFilename(result));})}>Выгрузить в формате XLSX</button>
       </div>
       {result?.status==='blocked'&&<p className="probability-blocked" role="alert">Расчёт заблокирован: {result.blockedLoci.join(', ')}. Проверьте значения и статусы или явно исключите эти локусы.</p>}
       {result?.report?<>
         <div className="probability-report-area"><ProbabilityReport report={result.report} view={view}/></div>
-      </>:<div className="probability-result-placeholder"><span className="probability-empty-glyph" aria-hidden="true">↗</span><strong>{result?.status==='blocked'?'Проверьте отмеченные локусы':'Результат появится здесь'}</strong><p>{result?.status==='blocked'?'Исправьте значения или исключите локусы из расчёта.':`Выберите ${mode==='TRIO'?'образцы трёх участников':'исследуемый образец'}. Расчёт выполнится автоматически.`}</p></div>}
+      </>:<div className="probability-result-placeholder"><span className="probability-empty-glyph" aria-hidden="true"><UiIcon name="calculator" /></span><strong>{result?.status==='blocked'?'Проверьте отмеченные локусы':'Результат появится здесь'}</strong><p>{result?.status==='blocked'?'Исправьте значения или исключите локусы из расчёта.':`Выберите ${mode==='TRIO'?'образцы трёх участников':'исследуемый образец'}. Расчёт выполнится автоматически.`}</p></div>}
     </aside></div></div>
   </section>;
 }

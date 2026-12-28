@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { OBJECT_TYPES } from '../../../../src/utils/objectTypes';
@@ -148,7 +149,7 @@ export default function MasterApprovalDialog({api,mode,selectedRows=[],requestId
   }, [detail]);
   const evidenceProfiles = detail?.profiles.filter(p => evidence.has(p.id)) || [];
   return <dialog ref={dialog} className="workspace-editor-dialog master-approval-dialog" aria-labelledby={titleId} onCancel={e=>{if(busy)e.preventDefault();else onClose();}}>
-    <div className="workspace-editor-header"><div><span className="workspace-eyebrow">Общий мастер-массив</span><h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2></div><button className="btn btn-ghost" aria-label="Закрыть окно" disabled={!!busy} onClick={onClose}>×</button></div>
+    <div className="workspace-editor-header"><div><h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2></div><button className="workspace-icon-button" aria-label="Закрыть окно" disabled={!!busy} onClick={onClose}><UiIcon name="close" /></button></div>
     <div className="workspace-editor-body" ref={body}>
       {error && <p className="workspace-row-error master-approval-error" role="alert">{error.message}</p>}
       {done && <p className="workspace-message workspace-message-success" role="status"><span>{done}</span></p>}
@@ -317,8 +318,8 @@ export function MasterPublicationHistory({ api, onClose, onChanged }) {
   return <dialog ref={dialog} className="workspace-editor-dialog master-approval-dialog" aria-labelledby={titleId}
     onCancel={event => { if (busy) event.preventDefault(); else onClose(); }}>
     <div className="workspace-editor-header">
-      <div><span className="workspace-eyebrow">Общий мастер-массив</span><h2 id={titleId}>{plan ? 'Откат публикации' : 'Публикации мастер-массива'}</h2></div>
-      <button type="button" className="btn btn-ghost" aria-label="Закрыть окно" disabled={busy} onClick={onClose}>×</button>
+      <div><h2 id={titleId}>{plan ? 'Откат публикации' : 'Публикации мастер-массива'}</h2></div>
+      <button type="button" className="workspace-icon-button" aria-label="Закрыть окно" disabled={busy} onClick={onClose}><UiIcon name="close" /></button>
     </div>
     <div className="workspace-editor-body">
       {busy && <p className="master-approval-busy" role="status"><span className="workspace-loading-spinner" aria-hidden="true" />Выполняем операцию…</p>}

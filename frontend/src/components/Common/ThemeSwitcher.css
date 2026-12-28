@@ -4,11 +4,13 @@
   align-items: center;
   padding: 2px;
   min-height: var(--control-height-md);
+  min-width: 0;
+  flex-shrink: 0;
   margin: 0;
   border: 1px solid var(--border-subtle);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface-muted);
-  box-shadow: var(--shadow-sm);
+
 }
 
 .theme-switcher-title {
@@ -35,7 +37,7 @@
   justify-content: center;
   width: var(--control-height-sm);
   height: var(--control-height-sm);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   color: var(--text-secondary);
   cursor: pointer;
   transition: color var(--motion-fast), opacity var(--motion-fast);
@@ -50,7 +52,7 @@
 }
 
 .theme-switcher input:focus-visible + label {
-  box-shadow: var(--shadow-focus);
+  outline: 2px solid var(--brand-primary);
 }
 
 .theme-switcher-slider {
@@ -59,7 +61,7 @@
   left: 2px;
   width: var(--control-height-sm);
   height: var(--control-height-sm);
-  border-radius: 999px;
+  border-radius: var(--radius-sm);
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
@@ -104,7 +106,7 @@
 
 .theme-toggle:focus-visible {
   outline: none;
-  box-shadow: var(--shadow-focus);
+  outline: 2px solid var(--brand-primary);
 }
 
 .theme-toggle .theme-label {

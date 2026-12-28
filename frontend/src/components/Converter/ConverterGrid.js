@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import ConverterDialog from './ConverterDialog';
 import { geneticObjectKey, geneticProfileKey } from '../../../../src/utils/profileImportFormat';
 import { orderNormalizedLoci } from '../../../../src/utils/normalizedExcelLayout';
 import ReferenceEvidence from './ReferenceEvidence';
@@ -58,22 +59,22 @@ export default function ConverterGrid({ result, options, update, disabled, exclu
             checked={checked} disabled={disabled} onChange={event => chooseProfiles([index], event.target.checked)} /></td>
           <td>{profile.year ?? '—'}</td><th scope="row">{profile.objectNumber}</th>
           {loci.map(locus => <td key={locus} className={problem.has(locus) ? 'converter-problem-cell' : undefined}>
-            {profile.transfer ? (profile.strData[locus] || []).join(',') || '—' : <button className="converter-cell-button" disabled={disabled || !profile.sourceLoci.includes(locus)} title="Изменить результат" onClick={() => setEditor({ key: profile.key, object: profile.objectNumber, year: profile.year, locus, value: (profile.strData[locus] || []).join(',') })}>{(profile.strData[locus] || []).join(',') || '—'}</button>}
+            {profile.transfer ? (profile.strData[locus] || []).join(',') || '—' : <button className="converter-cell-button" disabled={disabled || !profile.sourceLoci.includes(locus)} aria-label={`Изменить результат ${profile.objectNumber}, ${locus}, ${(profile.strData[locus] || []).join(',') || 'нет значения'}`} title="Изменить результат" onClick={() => setEditor({ key: profile.key, object: profile.objectNumber, year: profile.year, locus, value: (profile.strData[locus] || []).join(',') })}>{(profile.strData[locus] || []).join(',') || '—'}</button>}
           </td>)}
         </tr>)}</tbody>
       </table>
     </div>
     {pages > 1 && <div className="converter-actions"><button className="btn btn-secondary" disabled={!current} onClick={() => setPage(current - 1)}>Назад</button><span>Страница {current + 1} из {pages}</span><button className="btn btn-secondary" disabled={current + 1 === pages} onClick={() => setPage(current + 1)}>Далее</button></div>}
     </>}
-    {editorProfile && <div className="modal-overlay"><div className="modal-content" role="dialog" aria-modal="true" aria-labelledby="converter-edit-title">
+    {editorProfile && <ConverterDialog labelledBy="converter-edit-title" onCancel={() => setEditor(null)}>
       <h2 id="converter-edit-title">{editor.year ? `${editor.year} · ` : ''}{editor.object} · {editor.locus}</h2>
       {editorProfile?.audit.filter(issue => issue.locus === editor.locus && issue.reference).map(issue => <div key={issue.id}>
         <p>Источник: {issue.sourceFile || 'Ручной результат'} · исходное: {issue.rawValue}</p><ReferenceEvidence reference={issue.reference} />
         {issue.hard && issue.reference.suggestedDecision && <button className="btn btn-primary" disabled={disabled} onClick={() => { update({ ...options, cells: { ...options.cells, [issue.id]: issue.reference.suggestedDecision } }, editorProfile.key); setEditor(null); }}>Принять предложение: {issue.reference.suggestedValue}</button>}
       </div>)}
-      <p>Введите отдельные аллели через запятую. Исходное одиночное значение сохраняется как есть; при необходимости введите явную пару.</p>
+      <p>Введите отдельные аллели через запятую. Одиночное значение сохранится. При необходимости введите пару.</p>
       <label>Результат<input autoFocus className="form-input" maxLength={500} value={editor.value} onChange={event => setEditor({ ...editor, value: event.target.value })} /></label>
       <div className="converter-actions"><button className="btn btn-primary" disabled={disabled} onClick={() => { update({ ...options, conflicts: { ...options.conflicts, [`merge:${identityKey(editorProfile)}:${editor.locus}`]: { action: 'manual', value: editor.value } } }, editorProfile.key); setEditor(null); }}>Проверить и сохранить</button><button className="btn btn-secondary" onClick={() => setEditor(null)}>Отмена</button></div>
-    </div></div>}
+    </ConverterDialog>}
   </section>;
 }

@@ -98,7 +98,7 @@ export default function DatabaseMaintenancePage() {
     setSelection(previous => checked ? [...(key === 'personal' && personalMode === 'user' ? previous.filter(value => !['master','staff'].includes(value)) : previous), key] : previous.filter(value => value !== key));
   }
   return <div className="master-export-page database-maintenance-page">
-    <header className="page-header"><div><h1 className="page-title">Очистка данных</h1><p>Выберите данные для очистки. Пользователи и настройки сохранятся.</p></div></header>
+    <header className="page-header"><div className="page-title-section"><h1 className="page-title">Очистка данных</h1><p className="page-subtitle">Выберите данные для очистки. Пользователи и настройки сохранятся.</p></div></header>
     {error && <div className="alert alert-danger" role="alert">{error}</div>}
     <section className="card master-export-card">
       <h2>Что очистить</h2>
@@ -110,10 +110,10 @@ export default function DatabaseMaintenancePage() {
       {selection.includes('personal') && <fieldset className="maintenance-personal-scope"><legend>Чьи личные генотипы очистить</legend>
         <div className="maintenance-scope-options"><label><input type="radio" name="personal-scope" checked={personalMode === 'user'} disabled={!!busy || running} onChange={() => {resetPreview();setPersonalMode('user');setSelection(previous => previous.filter(key => !['master','staff'].includes(key)));}} />Конкретный пользователь</label>
         <label><input type="radio" name="personal-scope" checked={personalMode === 'all'} disabled={!!busy || running} onChange={() => {resetPreview();setPersonalMode('all');}} />Все пользователи</label></div>
-        {targeted && <label>Пользователь<select className="form-input" value={personalUserId} disabled={!!busy || running || usersLoading} onChange={event => {resetPreview();setPersonalYear('');setPersonalUserId(event.target.value);}}>
+        {targeted && <label>Пользователь<select className="form-select" value={personalUserId} disabled={!!busy || running || usersLoading} onChange={event => {resetPreview();setPersonalYear('');setPersonalUserId(event.target.value);}}>
           <option value="">{usersLoading ? 'Загрузка пользователей…' : 'Выберите пользователя'}</option>{users.map(person => <option key={person.id} value={person.id}>{person.display_name ? `${person.display_name} (${person.username})` : person.username}{person.organization_name ? ` · ${person.organization_name}` : ''}{person.is_active ? '' : ' · неактивен'}</option>)}
         </select></label>}
-        {targeted && personalUserId && <label>Год исследования<select className="form-input" value={personalYear} disabled={!!busy || running || yearsLoading || !!yearsError} onChange={event => {resetPreview();setPersonalYear(event.target.value);}}>
+        {targeted && personalUserId && <label>Год исследования<select className="form-select" value={personalYear} disabled={!!busy || running || yearsLoading || !!yearsError} onChange={event => {resetPreview();setPersonalYear(event.target.value);}}>
           <option value="">{yearsLoading ? 'Загрузка годов…' : 'Выберите год'}</option><option value="all">Все годы</option>{years.map(item => <option key={item.year} value={String(item.year)}>{item.year} · объектов: {item.count}</option>)}
         </select></label>}
         {targeted && undatedCount > 0 && <p className="master-export-hint">Без указанного года: {undatedCount}. Эти профили удаляются только при выборе «Все годы».</p>}
@@ -135,7 +135,7 @@ export default function DatabaseMaintenancePage() {
     </section>}
     {previewMatches(preview) && !running && <section className="card master-export-card">
       <h2>Предварительный просмотр</h2><p><strong>{preview.scope}</strong>. Выбрано: <strong>{preview.categoryLabels.join(', ')}</strong>. Изменения по связанным данным:</p>
-      <div className="maintenance-counts"><table className="data-table"><thead><tr><th>Данные</th><th>Действие</th><th>Записей</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.key}><td>{row.label}</td><td>{row.action === 'delete' ? 'Удаление' : row.action === 'unlink' ? 'Удаление связи с исходником' : 'Сброс'}</td><td>{row.count.toLocaleString('ru-RU')}</td></tr>)}</tbody></table></div>
+      <div className="maintenance-counts"><table className="table data-table"><thead><tr><th>Данные</th><th>Действие</th><th>Записей</th></tr></thead><tbody>{preview.rows.map(row => <tr key={row.key}><td>{row.label}</td><td>{row.action === 'delete' ? 'Удаление' : row.action === 'unlink' ? 'Удаление связи с исходником' : 'Сброс'}</td><td>{row.count.toLocaleString('ru-RU')}</td></tr>)}</tbody></table></div>
       <div className="alert alert-info">{preview.targetUser ? 'Сбрасываются только его поиски и согласования, а также результаты, напрямую связанные с удаляемыми профилями. Личные данные остальных сотрудников сохраняются.' : 'Результаты поиска и ожидающие согласования сбрасываются.'} История завершённых согласований и публикаций сохраняется, если её исходники не удаляются. Копии генотипов в невыбранных массивах остаются; связь с удалённым личным исходником будет снята.</div>
       {preview.personalScope?.year != null && <div className="alert alert-info">Удаляются личные генотипы только за {preview.personalScope.year} год. Смешанные поиски и заявки, включающие этот год, сбрасываются целиком. Генотипы остальных лет, черновики и старые записи без надёжной связи с годом сохраняются. После изменения состава личного массива может потребоваться повторный поиск.</div>}
       <p>Просмотр действителен 5 минут. Если данные изменятся, потребуется обновить просмотр.</p>

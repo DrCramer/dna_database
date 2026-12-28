@@ -35,7 +35,6 @@
 @import '../components/Common/DepartmentSwitcher.css';
 @import '../components/Common/ThemeSwitcher.css';
 @import '../components/Common/PageTransition.css';
-@import '../components/Auth/LoginTransition.css';
 @import '../components/Analysis/ColorPicker.css';
 @import '../components/Analysis/StaffContaminationPanel.css';
 @import '../components/Analysis/ProfileActionButtons.css';

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import ConverterDialog from './ConverterDialog';
 
 const statusNames = { OK: 'QC согласован', MISSING: 'Нет данных', WARNING: 'Предупреждение', NEEDS_REVIEW: 'Требуется проверка', ERROR: 'Ошибка', AUTO_FIXED: 'Подтверждено' };
 
@@ -30,7 +31,7 @@ export default function NgsSourcePreview({ file, options, update, disabled }) {
       </tr>)}
     </tbody></table></div>
     </details>
-    {record && <div className="modal-overlay"><div className="modal-content modal-lg converter-ngs-dialog" role="dialog" aria-modal="true" aria-labelledby="ngs-locus-title">
+    {record && <ConverterDialog wide labelledBy="ngs-locus-title" onCancel={() => setSelected(null)}>
       <h2 id="ngs-locus-title">{record.cell?.locus || record.originalLocus} · {file.name}</h2>
       <p>Исходный генотип: <strong>{record.rawGenotype || '—'}</strong>. Предлагаемый: <strong>{record.qc.suggestedValue || 'нет'}</strong>.</p>
       <p>{record.cell?.reason || record.qc.issues.map(issue => issue.reason).join(' ') || 'Result и Detail согласованы.'}</p>
@@ -47,6 +48,6 @@ export default function NgsSourcePreview({ file, options, update, disabled }) {
         <button className="btn btn-secondary" disabled={disabled} onClick={() => apply({ action: 'missing' }, 'Результат локуса исключён')}>Исключить результат локуса</button>
       </div><div className="converter-manual"><label>Принятые аллели через запятую<input className="form-input" maxLength={500} value={value} disabled={disabled} onChange={event => setValue(event.target.value)} /></label><button className="btn btn-primary" disabled={disabled} onClick={() => apply({ action: 'manual', value }, 'Аллели заданы вручную')}>Проверить и принять</button></div></> : <p>Сначала сопоставьте неизвестный маркер с каталогом или исправьте настройки источника.</p>}
       <button className="btn btn-secondary" onClick={() => setSelected(null)}>Закрыть</button>
-    </div></div>}
+    </ConverterDialog>}
   </div>;
 }

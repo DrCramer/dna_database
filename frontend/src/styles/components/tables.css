@@ -27,7 +27,7 @@
 }
 
 .table th {
-  padding: 14px 16px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border-default);
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
@@ -38,7 +38,7 @@
 }
 
 .table td {
-  padding: 14px 16px;
+  padding: 10px 12px;
   border-bottom: 1px solid var(--border-subtle);
   color: var(--text-primary);
   vertical-align: middle;
@@ -106,7 +106,7 @@
 
 .table-sm th,
 .table-sm td {
-  padding: 10px 12px;
+  padding: 8px 10px;
   font-size: var(--font-size-sm);
 }
 

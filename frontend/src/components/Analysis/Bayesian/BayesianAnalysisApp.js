@@ -5,6 +5,7 @@
  * Requirements: 9.1 - Main form with separate sections for quality control and genotype comparison
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useState, useCallback } from 'react';
 
 // Import sub-components
@@ -69,20 +70,6 @@ const BayesianAnalysisApp = () => {
 
     return (
         <div className="bayesian-analysis-app">
-            {/* Header */}
-            <header className="bayesian-app-header">
-                <h2>Параметры исследования</h2>
-                <div className="header-controls">
-                    <button
-                        className="help-button btn btn-secondary btn-icon"
-                        onClick={() => showHelpFor('main')}
-                        title="Справка"
-                    >
-                        ❓
-                    </button>
-                </div>
-            </header>
-
             {/* Progress Indicator */}
             {isProcessing && (
                 <ProgressIndicator
@@ -98,9 +85,10 @@ const BayesianAnalysisApp = () => {
             />
 
             {/* Main Navigation Tabs */}
-            <nav className="main-navigation">
+            <nav className="main-navigation" aria-label="Режим байесовского анализа">
                 <button
                     className={`nav-tab btn btn-ghost ${activeTab === 'quality' ? 'active' : ''}`}
+                    aria-pressed={activeTab === 'quality'}
                     onClick={() => switchTab('quality')}
                     disabled={isProcessing}
                 >
@@ -108,15 +96,24 @@ const BayesianAnalysisApp = () => {
                 </button>
                 <button
                     className={`nav-tab btn btn-ghost ${activeTab === 'comparison' ? 'active' : ''}`}
+                    aria-pressed={activeTab === 'comparison'}
                     onClick={() => switchTab('comparison')}
                     disabled={isProcessing}
                 >
                     Сравнение генотипов
                 </button>
+                <button
+                    className="help-button btn btn-ghost"
+                    onClick={() => showHelpFor(activeTab === 'quality' ? 'quality-control' : 'genotype-comparison')}
+                    aria-label="Справка по текущему режиму"
+                    aria-haspopup="dialog"
+                >
+                    <UiIcon name="help" /> <span>Справка по режиму</span>
+                </button>
             </nav>
 
             {/* Main Content Area */}
-            <main className="main-content">
+            <div className="bayesian-content">
                 {activeTab === 'quality' && (
                     <QualityControlPanel
                         onStartProcessing={startProcessing}
@@ -136,7 +133,7 @@ const BayesianAnalysisApp = () => {
                         isProcessing={isProcessing}
                     />
                 )}
-            </main>
+            </div>
 
             {/* Help System */}
             {showHelp && (

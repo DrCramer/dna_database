@@ -1,7 +1,9 @@
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
 import React, { useEffect, useState } from 'react';
-import MasterObjectPanelExport from './MasterObjectPanelExport';
 import { useProfileFieldLabel } from '../../hooks/useProfileFieldLabel';
+import PageHeader from '../Layout/PageHeader';
+import UiIcon from '../Common/UiIcon';
+import MasterObjectPanelExport from './MasterObjectPanelExport';
 
 const formatDateTime = value => formatDateRu(value) || '—';
 
@@ -70,6 +72,7 @@ const renderStrData = (strData) => {
 
 const MasterObjectSearchPage = () => {
   const fieldLabel = useProfileFieldLabel();
+  const queryHint = `Введите название объекта, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')} или фрагмент комментария.`;
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -79,9 +82,10 @@ const MasterObjectSearchPage = () => {
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const loadObjectDetails = async (objectId) => {
+  const loadObjectDetails = async (objectId, signal) => {
     if (!objectId) {
       setSelectedObject(null);
+      setDetailsLoading(false);
       return;
     }
 
@@ -90,6 +94,7 @@ const MasterObjectSearchPage = () => {
       setError('');
       const token = localStorage.getItem('token');
       const response = await fetch(`/api/profiles/master-objects/${objectId}`, {
+        signal,
         headers: {
           Authorization: `Bearer ${token}`
         }
@@ -100,12 +105,13 @@ const MasterObjectSearchPage = () => {
         throw new Error(data.message || 'Не удалось загрузить карточку объекта');
       }
 
-      setSelectedObject(data.object || null);
+      if (!signal.aborted) setSelectedObject(data.object || null);
     } catch (requestError) {
+      if (signal.aborted) return;
       setError(requestError.message || 'Не удалось загрузить карточку объекта');
       setSelectedObject(null);
     } finally {
-      setDetailsLoading(false);
+      if (!signal.aborted) setDetailsLoading(false);
     }
   };
 
@@ -114,7 +120,8 @@ const MasterObjectSearchPage = () => {
 
     const trimmedQuery = query.trim();
     if (!trimmedQuery) {
-      setError(`Введите название объекта, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')} или фрагмент комментария.`);
+      setSubmittedQuery('');
+      setError(queryHint);
       setResults([]);
       setSelectedObject(null);
       setSelectedObjectId(null);
@@ -157,118 +164,101 @@ const MasterObjectSearchPage = () => {
   };
 
   useEffect(() => {
-    loadObjectDetails(selectedObjectId);
+    const controller = new AbortController();
+    loadObjectDetails(selectedObjectId, controller.signal);
+    return () => controller.abort();
   }, [selectedObjectId]);
 
   return (
     <div className="master-object-search-page">
-      <section className="master-object-search-hero">
-        <div>
-          <p className="master-object-search-eyebrow">Глобальный поиск</p>
-          <h1>Поиск объектов мастер-массива</h1>
-          <p className="master-object-search-subtitle">
-            Ищите объекты по названию, {fieldLabel('internal_number', 'внутреннему номеру')}, {fieldLabel('import_number', 'привозу')}, комментариям и связанным метаданным.
-          </p>
-        </div>
-
-        <form className="master-object-search-form" onSubmit={handleSearch}>
-          <input
-            type="text"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder={`Например: объект, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')}, комментарий...`}
-            className="master-object-search-input form-input"
-          />
-          <button type="submit" className="master-object-search-button btn btn-primary" disabled={loading}>
-            {loading ? 'Поиск...' : 'Найти объект'}
-          </button>
-        </form>
-      </section>
+      <PageHeader title="Поиск объектов мастер-массива"
+        description={queryHint} />
+      <form className="master-object-search-form" role="search" onSubmit={handleSearch}>
+        <input
+          type="search"
+          aria-label="Поиск объектов"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={`Например: объект, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')}, комментарий...`}
+          className="master-object-search-input form-input"
+        />
+        <button type="submit" className="master-object-search-button btn btn-primary" disabled={loading}>
+          <UiIcon name="search" />{loading ? 'Поиск…' : 'Найти объект'}
+        </button>
+      </form>
 
       {error && (
-        <div className="master-object-search-alert">
+        <div className="master-object-search-alert" role="alert">
           {error}
         </div>
       )}
 
-      <div className="master-object-search-layout">
-        <section className="master-object-search-results">
+      <div role="status" className="master-object-search-feedback">
+        {loading ? 'Ищем объекты…' : submittedQuery && !error && !results.length
+          ? `По запросу «${submittedQuery}» ничего не найдено. Проверьте написание или сократите запрос.` : null}
+      </div>
+      {!loading && results.length > 0 && <div className="master-object-search-layout">
+        <section className="master-object-search-results" aria-label="Результаты поиска">
           <div className="master-object-search-section-head">
-            <div>
-              <h2>Результаты</h2>
-              <p>
-                {submittedQuery
-                  ? `Запрос: "${submittedQuery}". Найдено: ${results.length}.`
-                  : 'Введите запрос, чтобы найти объект в доступных мастер-массивах.'}
-              </p>
-            </div>
+            <h2>Результаты</h2>
+            <p role="status">Найдено по запросу «{submittedQuery}» — {results.length}</p>
           </div>
-
-          {results.length === 0 ? (
-            <div className="master-object-search-empty">
-              {submittedQuery
-                ? 'По этому запросу ничего не найдено.'
-                : 'Поиск ещё не выполнялся.'}
-            </div>
-          ) : (
-            <div className="master-object-search-result-list">
-              {results.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`master-object-search-result-card ${selectedObjectId === item.id ? 'is-active' : ''}`}
-                  onClick={() => setSelectedObjectId(item.id)}
-                >
-                  <div className="master-object-search-result-top">
-                    <strong>{item.sample_name || 'Без названия'}</strong>
-                    <span>{item.department_name || 'Без отдела'}</span>
-                  </div>
-                  <div className="master-object-search-result-meta">
-                    <span>{fieldLabel('internal_number', 'Внутренний номер')}: {item.internal_number || 'Нет данных'}</span>
-                    <span>{fieldLabel('import_number', 'Привоз')}: {item.import_number || 'Нет данных'}</span>
-                    {item.panelName && <span>Панель: {item.panelName}</span>}
-                    <span>Год: {item.year || 'Нет данных'}</span>
-                    <span>Изменён: {formatDateTime(item.updated_at)}</span>
-                  </div>
-                  {item.comment && (
-                    <p className="master-object-search-result-comment">{item.comment}</p>
-                  )}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="master-object-search-result-list">
+            {results.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`master-object-search-result-card ${selectedObjectId === item.id ? 'is-active' : ''}`}
+                aria-pressed={selectedObjectId === item.id}
+                onClick={() => setSelectedObjectId(item.id)}
+              >
+                <div className="master-object-search-result-top">
+                  <strong>{item.sample_name || 'Без названия'}</strong>
+                  <span>{item.department_name || 'Без отдела'}</span>
+                </div>
+                <div className="master-object-search-result-meta">
+                  <span>{fieldLabel('internal_number', 'Внутренний номер')}: {item.internal_number || 'Нет данных'}</span>
+                  <span>{fieldLabel('import_number', 'Привоз')}: {item.import_number || 'Нет данных'}</span>
+                  {item.panelName && <span>Панель: {item.panelName}</span>}
+                  <span>Год: {item.year || 'Нет данных'}</span>
+                  <span>Изменён: {formatDateTime(item.updated_at)}</span>
+                </div>
+                {item.comment && (
+                  <p className="master-object-search-result-comment">{item.comment}</p>
+                )}
+              </button>
+            ))}
+          </div>
         </section>
 
-        <section className="master-object-search-details">
-          <div className="master-object-search-section-head">
-            <div>
-              <h2>Карточка объекта</h2>
-              <p>Вся доступная информация по выбранному объекту.</p>
-            </div>
-          </div>
-
-          {detailsLoading ? (
-            <div className="master-object-search-empty">Загрузка карточки...</div>
+        <section className="master-object-search-details" aria-label="Карточка объекта" aria-busy={detailsLoading}>
+          {detailsLoading || (selectedObject && selectedObject.id !== selectedObjectId) ? (
+            <div className="master-object-search-empty" role="status">Загружаем карточку…</div>
           ) : !selectedObject ? (
-            <div className="master-object-search-empty">Выберите объект из списка результатов.</div>
+            <div className="master-object-search-empty">Нет данных для выбранного объекта.</div>
           ) : (
             <div className="master-object-card">
               <div className="master-object-card-header">
                 <div>
-                  <h3>{selectedObject.sample_name || 'Без названия'}</h3>
+                  <h2>{selectedObject.sample_name || 'Без названия'}</h2>
                   <p>
                     {selectedObject.master_array_name || 'Мастер-массив не указан'}
                     {' · '}
                     {selectedObject.department_name || 'Отдел не указан'}
                   </p>
                 </div>
-                <div className="master-object-card-badge">
+                <div className="master-object-card-badge" data-active={!!selectedObject.is_active}>
                   {selectedObject.is_active ? 'Активен' : 'Неактивен'}
                 </div>
               </div>
 
               {selectedObject.id === selectedObjectId && <MasterObjectPanelExport
                 key={selectedObject.id} objectId={selectedObject.id} />}
+
+              <div className="master-object-card-block">
+                <h3>STR и связанные данные</h3>
+                {renderStrData(selectedObject.str_data)}
+              </div>
 
               <div className="master-object-card-grid">
                 <div className="master-object-card-field">
@@ -310,13 +300,13 @@ const MasterObjectSearchPage = () => {
               </div>
 
               <div className="master-object-card-block">
-                <h4>Комментарий</h4>
+                <h3>Комментарий</h3>
                 <p>{selectedObject.comment || 'Комментарий отсутствует.'}</p>
                 <small>Автор/обновил: {selectedObject.comment_updated_by || 'Нет данных'}</small>
               </div>
 
               <div className="master-object-card-block">
-                <h4>История по объекту</h4>
+                <h3>История по объекту</h3>
                 {selectedObject.timeline && selectedObject.timeline.length > 0 ? (
                   <div className="master-object-timeline">
                     {selectedObject.timeline.map((event) => (
@@ -332,19 +322,14 @@ const MasterObjectSearchPage = () => {
                 )}
               </div>
 
-              <div className="master-object-card-block">
-                <h4>STR и связанные данные</h4>
-                {renderStrData(selectedObject.str_data)}
-              </div>
-
-              <div className="master-object-card-block">
-                <h4>Метаданные объекта</h4>
+              <details className="master-object-card-block">
+                <summary>Метаданные объекта</summary>
                 <pre>{renderValue(selectedObject.metadata)}</pre>
-              </div>
+              </details>
             </div>
           )}
         </section>
-      </div>
+      </div>}
     </div>
   );
 };

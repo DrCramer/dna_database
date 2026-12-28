@@ -6,6 +6,7 @@ import { formatDateOnlyRu, formatDateRu } from '../../../../../src/utils/dateFor
  * Requirements: 10.1, 10.2, 10.3 - PDF and Excel report generation
  */
 
+import UiIcon from '../../Common/UiIcon';
 import React, { useState, useCallback } from 'react';
 
 const QualityReports = ({ results, analysisHistory, onShowHelp }) => {
@@ -158,7 +159,7 @@ const QualityReports = ({ results, analysisHistory, onShowHelp }) => {
                     onClick={() => onShowHelp('quality-reports')}
                     title="Справка по отчетам"
                 >
-                    ❓
+                    <UiIcon name="help" />
                 </button>
             </div>
 

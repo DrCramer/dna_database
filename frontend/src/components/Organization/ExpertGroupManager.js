@@ -1,3 +1,5 @@
+import UiIcon from '../Common/UiIcon';
+import ManagementDialog from '../Admin/ManagementDialog';
 import { formatDateOnlyRu } from '../../../../src/utils/dateFormatter';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -94,7 +96,7 @@ const ExpertGroupManager = () => {
     e.preventDefault();
 
     if (!newGroup.name || !newGroup.department_id) {
-      setError('Group name and department are required');
+      setError('Введите название группы и выберите отдел.');
       return;
     }
 
@@ -227,8 +229,8 @@ const ExpertGroupManager = () => {
 
   if (!hasRole('system_administrator') && !hasRole('department_head')) {
     return (
-      <div className="access-denied">
-        <h3>🚫 Доступ запрещен</h3>
+      <div className="alert alert-error access-denied-state" role="alert">
+        <h3>Доступ запрещён</h3>
         <p>Для управления экспертными группами нужны права системного администратора или руководителя подразделения.</p>
       </div>
     );
@@ -236,45 +238,44 @@ const ExpertGroupManager = () => {
 
   if (loading) {
     return (
-      <div className="loading-container">
-        <div className="loading-spinner"></div>
-        <p>Загрузка экспертных групп...</p>
+      <div className="organization-loading" role="status">
+        <p>Загрузка экспертных групп…</p>
       </div>
     );
   }
 
   return (
-    <div className="departments-page">
+    <div className="expert-groups-page">
       <div className="page-header">
-        <div>
-          <h1 className="page-title departments">Управление экспертными группами</h1>
+        <div className="page-title-section">
+          <h1 className="page-title"><UiIcon name="users" />Управление экспертными группами</h1>
           <p className="page-subtitle">Создание экспертных групп, управление составом и распределением по отделам.</p>
         </div>
         <button
           onClick={() => setShowCreateForm(!showCreateForm)}
           className="create-department-btn btn btn-primary"
         >
-          <span>➕</span>
+          <UiIcon name={showCreateForm ? 'close' : 'plus'} />
           <span>{showCreateForm ? 'Отмена' : 'Создать экспертную группу'}</span>
         </button>
       </div>
 
-      {error && (
-        <div className="alert alert-error organization-alert">
+      {error && !showMembersModal && (
+        <div className="alert alert-error organization-alert" role="alert">
           {error}
         </div>
       )}
 
       {showCreateForm && (
-        <div className="modal-content department-create-panel modal-lg">
-          <h3 className="modal-title">Создать новую экспертную группу</h3>
+        <div className="card department-create-panel">
+          <h2>Новая экспертная группа</h2>
           <form onSubmit={handleCreateGroup}>
             <div className="form-grid department-create-grid">
               <div className="form-group">
-                <label className="form-label required">
+                <label className="form-label required" htmlFor="group-create-name">
                   Название группы
                 </label>
-                <input
+                <input id="group-create-name"
                   type="text"
                   value={newGroup.name}
                   onChange={(e) => setNewGroup({ ...newGroup, name: e.target.value })}
@@ -284,10 +285,10 @@ const ExpertGroupManager = () => {
                 />
               </div>
               <div className="form-group">
-                <label className="form-label required">
+                <label className="form-label required" htmlFor="group-create-department">
                   Отдел
                 </label>
-                <select
+                <select id="group-create-department"
                   value={newGroup.department_id}
                   onChange={(e) => setNewGroup({ ...newGroup, department_id: e.target.value })}
                   required
@@ -301,10 +302,10 @@ const ExpertGroupManager = () => {
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">
+                <label className="form-label" htmlFor="group-create-description">
                   Описание
                 </label>
-                <input
+                <input id="group-create-description"
                   type="text"
                   value={newGroup.description}
                   onChange={(e) => setNewGroup({ ...newGroup, description: e.target.value })}
@@ -319,7 +320,7 @@ const ExpertGroupManager = () => {
                 disabled={isCreating}
                 className="btn btn-primary"
               >
-                {isCreating ? 'Создание...' : 'Создать экспертную группу'}
+                {isCreating ? 'Создание…' : 'Создать экспертную группу'}
               </button>
               <button
                 type="button"
@@ -334,8 +335,8 @@ const ExpertGroupManager = () => {
         </div>
       )}
 
-      <div className="organization-table-shell">
-        <table>
+      <div className="organization-table-shell table-container">
+        <table className="table table-striped">
           <thead>
             <tr>
               <th>Группа</th>
@@ -349,29 +350,27 @@ const ExpertGroupManager = () => {
             </tr>
           </thead>
           <tbody>
-            {expertGroups.map((group, index) => (
-              <tr key={group.id} className={index % 2 === 0 ? 'organization-row-even' : 'organization-row-odd'}>
+            {expertGroups.map(group => (
+              <tr key={group.id}>
                 <td>
                   {editingGroup === group.id ? (
                     <input
                       type="text"
-                      defaultValue={group.name}
+                      defaultValue={group.name} autoFocus aria-label="Название группы"
                       onBlur={(e) => handleUpdateGroup(group.id, { name: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          handleUpdateGroup(group.id, { name: e.target.value });
-                        }
+                        if (e.key === 'Enter') e.currentTarget.blur();
                       }}
                       className="form-input"
                     />
                   ) : (
-                    <span
+                    <button type="button"
                       onClick={() => setEditingGroup(group.id)}
                       className="editable-text"
                       title="Нажмите для редактирования"
                     >
                       {group.name}
-                    </span>
+                    </button>
                   )}
                 </td>
                 <td>
@@ -407,7 +406,7 @@ const ExpertGroupManager = () => {
                     {group.is_active && (
                       <button
                         onClick={() => handleDeactivateGroup(group.id)}
-                        className="btn btn-danger btn-sm"
+                        className="btn btn-outline-danger btn-sm"
                       >
                         Деактивировать
                       </button>
@@ -428,28 +427,18 @@ const ExpertGroupManager = () => {
 
       {/* Members Management Modal */}
       {showMembersModal && (
-        <div className="modal-overlay">
-          <div className="organization-modal-panel modal-content modal-lg">
-            <div className="organization-modal-header">
-              <h3>Состав группы: {showMembersModal.name}</h3>
-              <button
-                onClick={() => setShowMembersModal(null)}
-                className="organization-modal-close"
-               aria-label="Закрыть">
-                ×
-              </button>
-            </div>
-
+        <ManagementDialog title={`Состав группы · ${showMembersModal.name}`} wide onClose={() => setShowMembersModal(null)}>
+            {error && <div className="alert alert-error" role="alert">{error}</div>}
             <div className="user-details-section">
               <h4>Текущие участники</h4>
               {showMembersModal.members && showMembersModal.members.length > 0 ? (
                 <div className="organization-list-stack">
                   {showMembersModal.members.map(member => (
                     <div key={member.id} className="organization-list-card">
-                      <span>{member.username} ({member.email})</span>
+                      <span>{member.username}{member.email && ` (${member.email})`}</span>
                       <button
                         onClick={() => handleRemoveMember(showMembersModal.id, member.id)}
-                        className="btn btn-danger btn-sm"
+                        className="btn btn-outline-danger btn-sm"
                       >
                         Удалить
                       </button>
@@ -467,7 +456,7 @@ const ExpertGroupManager = () => {
                 <div className="organization-list-stack">
                   {getAvailableUsers(showMembersModal.department_id, showMembersModal.members).map(user => (
                     <div key={user.id} className="organization-list-card">
-                      <span>{user.username} ({user.email}) - {user.role}</span>
+                      <span>{user.username}{user.email && ` (${user.email})`} - {user.role}</span>
                       <button
                         onClick={() => handleAddMember(showMembersModal.id, user.id)}
                         className="btn btn-primary btn-sm"
@@ -481,8 +470,7 @@ const ExpertGroupManager = () => {
                 <p className="organization-list-card-empty">В этом отделе нет доступных пользователей</p>
               )}
             </div>
-          </div>
-        </div>
+        </ManagementDialog>
       )}
     </div>
   );

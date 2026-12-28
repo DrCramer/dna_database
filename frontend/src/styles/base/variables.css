@@ -7,15 +7,15 @@
   color-scheme: light;
 
   /* Бренд */
-  --brand-primary: #2f6fed;
-  --brand-primary-hover: #215ed6;
-  --brand-primary-active: #194db1;
+  --brand-primary: #205fc8;
+  --brand-primary-hover: #184fab;
+  --brand-primary-active: #123f8d;
   --brand-secondary: #4e89ae;
   --brand-accent: #00a3a3;
 
   /* Поверхности */
   --surface-app: #f4f7fb;
-  --surface-page: #eef3f9;
+  --surface-page: #f2f5f9;
   --surface-card: #ffffff;
   --surface-card-hover: #f8fbff;
   --surface-elevated: #fbfdff;
@@ -26,9 +26,9 @@
   /* Текст */
   --text-primary: #18202a;
   --text-secondary: #586574;
-  --text-muted: #68768a;
+  --text-muted: #57687d;
   --text-inverse: #f8fbff;
-  --text-link: #215ed6;
+  --text-link: #184fab;
 
   /* Границы */
   --border-subtle: #e3eaf2;
@@ -37,47 +37,47 @@
   --border-focus: rgba(47, 111, 237, 0.45);
 
   /* Статусы */
-  --status-success: #2f8f5b;
+  --status-success: #167344;
   --status-success-bg: rgba(47, 143, 91, 0.12);
-  --status-warning: #d99100;
+  --status-warning: #8a5100;
   --status-warning-bg: rgba(217, 145, 0, 0.14);
-  --status-danger: #cf3f4f;
+  --status-danger: #b52b40;
   --status-danger-bg: rgba(207, 63, 79, 0.12);
-  --status-info: #2d7ff9;
+  --status-info: #195fba;
   --status-info-bg: rgba(45, 127, 249, 0.12);
-  --status-neutral: #6d7a88;
+  --status-neutral: #526276;
   --status-neutral-bg: rgba(109, 122, 136, 0.12);
 
   /* Аналитические цвета */
-  --match-exact: #2f8f5b;
+  --match-exact: #167344;
   --match-exact-bg: rgba(47, 143, 91, 0.16);
-  --match-contamination: #d99100;
+  --match-contamination: #8a5100;
   --match-contamination-bg: rgba(217, 145, 0, 0.18);
   --match-dropout: #f1b81f;
   --match-dropout-bg: rgba(241, 184, 31, 0.2);
-  --match-partial: #6d7a88;
+  --match-partial: #526276;
   --match-partial-bg: rgba(109, 122, 136, 0.16);
-  --match-mismatch: #cf3f4f;
+  --match-mismatch: #b52b40;
   --match-mismatch-bg: rgba(207, 63, 79, 0.16);
   --match-no-call: #cdd7e3;
   --match-no-call-bg: #edf2f7;
 
   /* Тени */
   --shadow-sm: 0 1px 2px rgba(15, 23, 35, 0.06);
-  --shadow-md: 0 8px 20px rgba(18, 31, 48, 0.08);
+  --shadow-md: 0 3px 10px rgba(18, 31, 48, 0.07);
   --shadow-lg: 0 20px 40px rgba(18, 31, 48, 0.14);
   --shadow-focus: 0 0 0 3px rgba(47, 111, 237, 0.18);
 
   /* Радиусы */
   --radius-sm: 6px;
-  --radius-md: 10px;
-  --radius-lg: 14px;
-  --radius-xl: 20px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
 
   /* Layout and controls: shared by every working page */
   --page-max-width: 1400px;
   --page-padding-x: 24px;
-  --page-padding-y: 24px;
+  --page-padding-y: 20px;
   --page-header-padding: 24px;
   --control-height-sm: 36px;
   --control-height-md: 42px;
@@ -198,7 +198,7 @@
   --surface-card: #182332;
   --surface-card-hover: #1d2a3b;
   --surface-elevated: #213247;
-  --surface-muted: #1a2737;
+  --surface-muted: #1e2c3e;
   --surface-overlay: rgba(5, 10, 17, 0.72);
   --surface-inverse: #edf3fb;
 
@@ -238,7 +238,7 @@
   --match-no-call-bg: #233243;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
-  --shadow-md: 0 12px 24px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 3px 10px rgba(0, 0, 0, 0.17);
   --shadow-lg: 0 24px 48px rgba(0, 0, 0, 0.32);
   --shadow-focus: 0 0 0 3px rgba(110, 168, 255, 0.2);
 

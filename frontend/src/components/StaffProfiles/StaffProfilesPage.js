@@ -1,3 +1,4 @@
+import PageHeader from '../Layout/PageHeader';
 import UiIcon from '../Common/UiIcon';
 import React, { useState, useEffect, useRef } from 'react';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -219,20 +220,20 @@ function UploadSection({ onUploadSuccess }) {
 // Компонент списка профилей
 function ProfileList({ profiles, onView, onDelete, loading, readOnly }) {
   if (loading) {
-    return <div className="loading">⏳ Загрузка профилей...</div>;
+    return <div className="loading" role="status">Загружаем профили…</div>;
   }
 
   if (profiles.length === 0) {
     return (
       <div className="empty-state">
         <p>Профили сотрудников не найдены</p>
-        <p className="empty-hint">{readOnly ? 'Подготовьте сотрудников в личном массиве и опубликуйте после полного поиска.' : 'Загрузите Excel файл для добавления профилей'}</p>
+        <p className="empty-hint">{readOnly ? 'Здесь появятся опубликованные профили сотрудников.' : 'Добавьте сотрудников из файла Excel.'}</p>
       </div>
     );
   }
 
   return (
-    <div className="staff-table-shell table-container">
+    <div className="staff-table-shell table-container" role="region" aria-label="Профили сотрудников" tabIndex={0}>
       <table className="profiles-table table table-striped">
         <thead>
           <tr>
@@ -298,7 +299,7 @@ function ProfileViewModal({ profile, onClose }) {
             <h2 id="staff-profile-title">{profile.full_name}</h2>
             <p className="modal-subtitle">№ рег.: {profile.registration_number || '—'} · Год: {profile.year || '—'}</p>
           </div>
-          <button onClick={onClose} className="close-button" aria-label="Закрыть">✕</button>
+          <button onClick={onClose} className="close-button" aria-label="Закрыть"><UiIcon name="close" /></button>
         </div>
 
         <div className="modal-body">
@@ -431,34 +432,25 @@ function StaffProfilesPage({ onNavigate }) {
 
   return (
     <div className={`staff-profiles-page staff-page ${theme === 'dark' ? 'dark' : 'light'}`}>
-      <div className="page-header">
-        <div className="page-title-section">
-          <h1 className="page-title">
-            <UiIcon name="users" />
-            <span>ДНК профили сотрудников</span>
-          </h1>
-          <p className="page-subtitle">Управление ДНК-профилями сотрудников в системе</p>
-        </div>
-        <div className="header-actions">
-          <button
-            onClick={() => onNavigate('/dashboard')}
-            className="nav-button btn btn-secondary"
-          >
-            На главную
-          </button>
-        </div>
-      </div>
-
+      <PageHeader
+        title="ДНК-профили сотрудников"
+        description={workspaceMode
+          ? 'Загрузите сотрудников в личный массив, выполните полный поиск и отправьте профили на подтверждение.'
+          : 'Загрузите профили из Excel или откройте данные сотрудника.'}
+        actions={workspaceMode
+          ? <button className="btn btn-primary" onClick={() => onNavigate('/upload')}><UiIcon name="upload" />Загрузить сотрудников</button>
+          : <button className="btn btn-secondary" onClick={() => onNavigate('/dashboard')}>На главную</button>}
+      />
       {error && <div className="alert alert-error" role="alert">{error}</div>}
-      {workspaceMode ? <div className="staff-workspace-notice"><p>Сотрудники публикуются из личного массива после полного поиска.</p><button className="btn btn-primary" onClick={() => onNavigate('/upload')}><UiIcon name="upload" />Загрузить сотрудников</button></div> : <UploadSection onUploadSuccess={loadProfiles} />}
+      {!workspaceMode && <UploadSection onUploadSuccess={loadProfiles} />}
 
-      <ProfileList
+      {(!error || profiles.length > 0) && <ProfileList
         profiles={profiles}
         onView={handleView}
         onDelete={handleDelete}
         loading={loading}
         readOnly={workspaceMode}
-      />
+      />}
 
       {selectedProfile && (
         <ProfileViewModal
@@ -469,7 +461,7 @@ function StaffProfilesPage({ onNavigate }) {
 
       {viewingProfile && (
         <div className="loading-overlay">
-          <div className="loading">⏳ Загрузка профиля...</div>
+          <div className="loading" role="status">Загружаем профиль…</div>
         </div>
       )}
     </div>

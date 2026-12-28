@@ -77,7 +77,7 @@ export default function UserForm({ user, onSubmit, onCancel, roles, organization
     <div className="user-management modal-overlay user-editor-overlay" onKeyDown={onKeyDown}>
       <section className="modal-content user-editor-dialog" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`} ref={dialogRef}>
         <header className="user-editor-header">
-          <div><p className="user-editor-eyebrow">Управление доступом</p>
+          <div>
             <h2 id={`${id}-title`}>{user ? 'Редактирование пользователя' : 'Новый пользователь'}</h2>
             <p>Имя для коллег, учётные данные и права работы в системе.</p></div>
           <button type="button" className="btn btn-ghost btn-icon" aria-label="Закрыть" disabled={saving} onClick={onCancel}>×</button>

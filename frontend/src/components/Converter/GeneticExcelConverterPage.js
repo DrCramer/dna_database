@@ -1,3 +1,4 @@
+import UiIcon from '../Common/UiIcon';
 import PageHeader from '../Layout/PageHeader';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -206,7 +207,7 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
   const review = (tab, fileId = null) => {
     setReviewFile(fileId);
     setReviewTab(tab || (sourceNeedsAttention ? 'sources' : 'issues'));
-    requestAnimationFrame(() => reviewArea.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    requestAnimationFrame(() => reviewArea.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start' }));
   };
   const hasLegacy = Boolean(result?.files.some(file => !file.geneMapper));
   const pendingYear = file => draftYears[file.id] !== undefined && draftYears[file.id] !== String(file.year ?? '');
@@ -222,6 +223,8 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
   const duplicatePlan = useMemo(() => selectedResult && duplicateNumberExportPlan(selectedResult, outputFileId, { preserveErrors: true }),
     [selectedResult, outputFileId]);
   const canDownload = duplicatePlan?.ready;
+  const downloadReady = canDownload && !previewStale && !selectedOutput?.pending;
+  const step = !result ? 0 : downloadReady && !unresolved ? 2 : 1;
   const saveOutput = direct => selectedOutput?.prepared ? preparedFile(selectedOutput.prepared, direct) : exportFile(direct);
   const changeEncoding = value => { const next = { ...options, txtEncoding: value }; if (files.length) update(next); else setOptions(next); };
   const applyBulkYear = () => {
@@ -235,17 +238,17 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
   return <div className="converter-page" aria-busy={busy}>
     {!embedded && <PageHeader title="Конвертер профилей" description="Подготовьте файлы к загрузке или сохраните нормализованный Excel." />}
     <ol className="converter-steps" aria-label="Этапы конвертации">
-      {['Выберите файлы', 'Проверьте данные', 'Сохраните результат'].map((label, index) => <li key={label} aria-current={(result ? 1 : 0) === index ? 'step' : undefined} data-complete={index === 0 && !!files.length}><span>{index + 1}</span>{label}</li>)}
+      {['Выберите файлы', 'Проверьте данные', 'Сохраните результат'].map((label, index) => <li key={label} aria-current={step === index ? 'step' : undefined} data-complete={step > index}><span>{step > index ? <UiIcon name="check" /> : index + 1}</span>{label}</li>)}
     </ol>
     <section className={`converter-card converter-drop ${dragging ? 'is-dragging' : ''} ${files.length ? 'has-files' : ''}`} aria-label="Файлы для конвертации"
       onDragEnter={event => { event.preventDefault(); dragDepth.current++; setDragging(true); }}
       onDragLeave={event => { event.preventDefault(); if (--dragDepth.current <= 0) { dragDepth.current = 0; setDragging(false); } }}
       onDragOver={event => { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; }}
       onDrop={event => { event.preventDefault(); dragDepth.current = 0; setDragging(false); if (!busy) select(Array.from(event.dataTransfer.files)); }}>
-      <div className="converter-file-picker"><span className="converter-upload-icon" aria-hidden="true">↑</span>
+      <div className="converter-file-picker"><span className="converter-upload-icon" aria-hidden="true"><UiIcon name="upload" /></span>
         <div><h2>{files.length ? `Файлов выбрано: ${files.length}` : 'Перетащите файлы сюда'}</h2><p>{files.length ? 'Формат определяется автоматически' : importFormat === 'genetic' ? 'Excel, GeneMapper TXT или NGS ASTR+' : 'GeneMapper TXT'} · до 100 файлов</p><small>До 10 МиБ на файл, 50 МиБ всего</small></div>
         <input ref={input} id="converter-files" type="file" hidden multiple accept={importFormat === 'genetic' ? '.xlsx,.xls,.txt' : '.txt'} disabled={busy} onChange={event => { select(Array.from(event.target.files)); event.target.value = ''; }} />
-        <button className="btn btn-primary" disabled={busy} onClick={() => input.current?.click()}>{files.length ? 'Заменить файлы' : 'Выбрать файлы'}</button>
+        <button className={result ? 'btn btn-secondary' : 'btn btn-primary'} disabled={busy} onClick={() => input.current?.click()}>{files.length ? 'Заменить файлы' : 'Выбрать файлы'}</button>
       </div>
     </section>
     {error && <div className="alert alert-danger converter-error" role="alert"><span>{error}</span>{!!files.length && <button className="btn btn-secondary" disabled={busy} onClick={() => perform('preview', previewAttempt.current || { ...options, export: { hideEmptyLoci } })}>Повторить проверку</button>}</div>}
@@ -263,7 +266,7 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
       <section className="converter-card converter-save" aria-label="Сохранение результата"><div className="converter-section-heading"><div><h2 ref={saveHeading} tabIndex={-1}>Сохранить результат</h2><p>Скачайте Excel или передайте его на экран загрузки профилей.</p></div></div>
         {outputs.length > 1 && <label className="converter-output-select">Результат для сохранения<select className="form-input" disabled={busy} value={selectedOutput?.id || ''} onChange={event => setOutput(event.target.value)}>{outputs.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         <label className="converter-export-toggle"><input type="checkbox" checked={hideEmptyLoci} disabled={busy} onChange={event => setHideEmptyLoci(event.target.checked)} />Скрывать пустые локусы в Excel</label>
-        <div className="converter-save-actions"><button className="btn btn-primary" disabled={busy || previewStale || !canDownload || selectedOutput.pending} onClick={() => saveOutput(false)}>Скачать Excel</button>{onPreparedFile && <button className="btn btn-secondary" disabled={busy || previewStale || !selectedOutput?.upload || selectedOutput.pending} onClick={() => saveOutput(true)}>Перейти к загрузке</button>}{result.preparedFiles?.length > 1 && <button className="btn btn-secondary" disabled={busy || previewStale || !outputs.some(item => item.prepared && item.ready) || outputs.some(item => item.prepared && item.ready && item.pending)} onClick={downloadZip}>Скачать готовые Excel (ZIP)</button>}</div>
+        <div className="converter-save-actions"><button className="btn btn-primary" disabled={busy || !downloadReady} onClick={() => saveOutput(false)}><UiIcon name="download" />Скачать Excel</button>{onPreparedFile && <button className="btn btn-secondary" disabled={busy || previewStale || !selectedOutput?.upload || selectedOutput.pending} onClick={() => saveOutput(true)}>Перейти к загрузке</button>}{result.preparedFiles?.length > 1 && <button className="btn btn-secondary" disabled={busy || previewStale || !outputs.some(item => item.prepared && item.ready) || outputs.some(item => item.prepared && item.ready && item.pending)} onClick={downloadZip}>Скачать готовые Excel (ZIP)</button>}</div>
         {duplicatePlan?.ready && duplicatePlan.groups.length > 0 && <p className="converter-hint">Повторяющихся номеров: {duplicatePlan.groups.length}. Строки с одинаковыми номерами будут рядом и с подсветкой в Excel.</p>}
         {previewStale && !busy && <p className="converter-hint" role="status">Результат не обновлён. Повторите проверку перед сохранением.</p>}
         {selectedOutput && (!selectedOutput.upload || selectedOutput.pending) && <p className="converter-hint">{selectedOutput.pending ? 'Подтвердите изменённые номер объекта и год перед сохранением.' : !selectedResult.profiles.length ? 'Отметьте хотя бы один объект в таблице генотипов.' : !selectedOutput.ready ? 'Проверьте выбор объектов и замечания для этого файла.' : selectedOutput.prepared?.uploadProfiles === 0 ? 'Профили без генотипа можно сохранить в Excel.' : 'Для загрузки в базу подтвердите год исследования в каждом выбранном файле.'}</p>}
@@ -272,7 +275,7 @@ export default function GeneticExcelConverterPage({ onPreparedFile, initialFiles
       <section className="converter-review" ref={reviewArea} aria-label="Просмотр и проверка данных">
         <div className="converter-review-toolbar"><strong>Данные файлов</strong><div className="converter-review-links">
           {reviewTab && <button className="converter-text-button" onClick={() => saveHeading.current?.focus()}>К сохранению</button>}
-          <button className="converter-text-button" onClick={() => setReviewTab(reviewTab ? null : 'genotypes')}>{reviewTab ? 'Свернуть просмотр' : 'Открыть просмотр'}</button>
+          <button className="converter-text-button" aria-expanded={!!reviewTab} onClick={() => setReviewTab(reviewTab ? null : 'genotypes')}>{reviewTab ? 'Свернуть просмотр' : 'Открыть просмотр'}</button>
         </div></div>
         {decisionNotice && <div className={`alert ${decisionNotice.needsReview ? 'alert-warning' : 'alert-success'}`} role="status">{decisionNotice.text}</div>}
         {bulkUndo && <div className="converter-bulk-undo" role="status"><span>Последнее массовое решение: <strong>{bulkUndo.locus}</strong> · случаев: {bulkUndo.count}</span><button className="btn btn-secondary btn-sm" disabled={busy} onClick={undoBulkDecision}>Отменить последнее массовое решение</button></div>}

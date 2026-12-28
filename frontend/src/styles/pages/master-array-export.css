@@ -37,3 +37,22 @@
 .database-maintenance-page .maintenance-scope-options { display: flex; flex-wrap: wrap; gap: 12px 24px; }
 .database-maintenance-page .maintenance-scope-options label { display: flex; align-items: center; gap: 8px; }
 .database-maintenance-page .maintenance-personal-scope > label { display: grid; gap: 8px; min-width: 0; }
+
+.master-export-page > .page-header, .night-search-page > .page-header { margin-bottom: 0; }
+.master-export-page .master-export-card > p { margin: 0; }
+.master-export-page :is(fieldset, select, label), .night-search-page :is(label, select) { min-width: 0; }
+.master-export-page :is(.master-export-summary, .maintenance-counts) { font-variant-numeric: tabular-nums; }
+.master-export-page .master-export-card :is(h2, h3) { font-size: var(--font-size-lg); }
+:is(.master-export-page, .night-search-page, .migration-export-page) .btn { white-space: normal; max-width: 100%; }
+:is(.master-export-page, .night-search-page, .migration-export-page) { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.night-search-page > .workspace-data-card { min-width: 0; }
+.night-search-page .workspace-data-heading { flex-wrap: wrap; }
+.night-search-page .workspace-data-heading .form-select { width: auto; max-width: 100%; }
+.night-search-page .night-policy-days label { min-height: var(--control-height-sm); cursor: pointer; }
+.night-search-page .night-jobs-table small { font-size: var(--font-size-xs); }
+@media (max-width: 520px) {
+  .master-export-page .master-export-summary { grid-template-columns: 1fr; }
+  .master-export-page .master-export-summary div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+  .master-export-page .master-export-summary dd { margin: 0; font-size: var(--font-size-lg); }
+  .master-export-page .master-export-card > .btn { justify-self: stretch; }
+}
