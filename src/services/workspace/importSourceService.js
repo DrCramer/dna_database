@@ -78,16 +78,23 @@ function newRow(file, checksum, location, values = {}) {
     ...values
   };
 }
-function normalizedCell(raw, locus, row, cell) {
-  const result = normalizeAlleleValue(raw, locus);
-  if (result.hard) row.sourceIssues.push({
+function normalizedCell(raw, locus, row, cell, cache) {
+  const value = String(raw ?? '');
+  let result = cache.get(value);
+  if (!result) {
+    const { alleles, hard, events } = normalizeAlleleValue(value, locus);
+    result = { alleles, message: hard ? events.map(e => e.reason).join(' ') : null };
+    // Per-column and per-import only. Don't retain a file of unique long values.
+    if (cache.size < 256 && value.length <= 64) cache.set(value, result);
+  }
+  if (result.message !== null) row.sourceIssues.push({
     locus,
     cell,
-    rawValue: String(raw ?? ''),
+    rawValue: value,
     code: 'ALLELE_REVIEW',
-    message: result.events.map(e => e.reason).join(' ')
+    message: result.message
   });
-  return result.alleles;
+  return result.alleles.slice();
 }
 function parseFiles(files) {
   const rows = [],
@@ -293,6 +300,12 @@ function parseProfileTable(file, checksum, workbook) {
   }
   const headerKeys = headers.map(key);
   const canonicalLoci = headers.map(header => detector.getCanonicalLocusName(header));
+  const cellCaches = canonicalLoci.map(locus => locus && !unified ? new Map() : null);
+  const unknownColumns = headers.map((header, i) => !canonicalLoci[i] && !metadataHeaders.has(headerKeys[i]) &&
+    !sourceDetector.isServiceColumn(header) && !isAssignedNumberHeader(header) && !isRegistryMetadataHeader(header));
+  const columnLetters = headers.map((_, i) => XLSX.utils.encode_col(start.c + i));
+  const metadataColumns = headers.flatMap((_, i) => canonicalLoci[i] ? [] : [i]);
+  const locusColumns = headers.flatMap((_, i) => canonicalLoci[i] ? [i] : []);
   const fieldColumns = Object.fromEntries(Object.keys(FIELDS).map(name => [
     name,
     headerKeys.flatMap((header, index) => (name === 'assignedNumber' ? isAssignedNumberHeader(headers[index]) :
@@ -340,14 +353,14 @@ function parseProfileTable(file, checksum, workbook) {
       });
     }
     row.provenance.sourceObjectNumber = row.objectNumber;
-    if (!unified) row.provenance.legacyColumns = headers.map((header, i) => ({
-      header: String(header),
+    if (!unified) row.provenance.legacyColumns = metadataColumns.map(i => ({
+      header: String(headers[i]),
       value: String(values[i] ?? '')
-    })).filter((_, index) => !canonicalLoci[index]);
-    if (!unified) row.provenance.alleleOrigins = headers.map((header, i) => ({
+    }));
+    if (!unified) row.provenance.alleleOrigins = locusColumns.map(i => ({
       locus: canonicalLoci[i],
       raw: String(values[i] ?? '')
-    })).filter(item => item.locus);
+    }));
     if (!unified) row.provenance.legacyCells = Object.fromEntries(row.provenance.legacyColumns.map(({ header, value }) => [header, value]));
     if (unified) {
       try {
@@ -368,9 +381,9 @@ function parseProfileTable(file, checksum, workbook) {
     if (fieldColumns.assignedNumber.length || row.assignedNumber) row.provenance.assignedNumber = row.assignedNumber;
     for (const [col, header] of headers.entries()) {
       const canonical = canonicalLoci[col];
-      const cell = XLSX.utils.encode_cell({ r: start.r + index, c: start.c + col });
+      const cell = columnLetters[col] + (start.r + index + 1);
       if (!canonical) {
-        if (text(values[col]) && !metadataHeaders.has(headerKeys[col]) && !sourceDetector.isServiceColumn(header) && !isAssignedNumberHeader(header) && !isRegistryMetadataHeader(header)) row.sourceIssues.push({
+        if (unknownColumns[col] && text(values[col])) row.sourceIssues.push({
           code: 'UNKNOWN_COLUMN',
           column: text(header),
           cell,
@@ -395,7 +408,7 @@ function parseProfileTable(file, checksum, workbook) {
         const value = text(values[col]) ? String(values[col]).split(',') : [];
         row.strData[locus] = normalizeTransferAlleles(value, canonical);
       } else {
-        row.strData[locus] = normalizedCell(values[col], locus, row, cell);
+        row.strData[locus] = normalizedCell(values[col], locus, row, cell, cellCaches[col]);
       }
     }
     const genotypeJSON = unified ? get('genotypeJson') : '';

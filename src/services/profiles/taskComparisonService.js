@@ -1,12 +1,29 @@
-const { parseAlleles, compareLocus, compareWithContaminationAlgorithm, extractImportNumber } = require('./genotypeComparisonMath');
+const { compareLocus, compareWithContaminationAlgorithm, extractImportNumber } = require('./genotypeComparisonMath');
 const { createDuplicateSimilarityComparator, isDuplicateOptimized } = require('./duplicateDetectionService');
 const { prepareLocusData, isExactLocusMatch } = require('../../utils/exactLocusComparison');
+const { createCachedLocusParser } = require('./locusValueCache');
+const { accountSearchResult } = require('../infrastructure/memoryBudget');
 
 const { createExactCandidateIndex, createSelfExclusionCounter } = require('./exactCandidateIndex');
 
 const contaminationPasses = (result, minMatches) => result.matchingLoci >= minMatches;
 
-function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true }, { onProgress } = {}) {
+function createLocusPreparer(ignoredSet) {
+  const parse = createCachedLocusParser(prepareLocusData);
+  return loci => {
+    const processed = {};
+    for (const locus of Object.keys(loci || {})) {
+      if (ignoredSet.has(locus)) continue;
+      const raw = loci[locus];
+      if (!raw) continue;
+      const data = parse(raw);
+      if (data.parts.length) processed[locus] = data;
+    }
+    return processed;
+  };
+}
+
+function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 15, ignoredLoci = [], comparisonAlgorithm = 'standard', useV5Algorithm = true, searchMode = 'task', duplicateSettings = {}, useCandidateIndex = true, resultBudget }, { onProgress } = {}) {
     const thresholds = {
       minScore: duplicateSettings.minScore ?? 15,
       minPercentage: duplicateSettings.minPercentage ?? 80,
@@ -18,62 +35,11 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
     // Создаем Set для игнорируемых локусов
     const ignoredSet = new Set(ignoredLoci);
 
-    // Предобработка профилей
-    const processedReference = referenceProfiles.map(profile => {
-      const loci = profile.str_data || {};
-      const processedLoci = {};
-      let validLociCount = 0;
-
-      for (const locus of Object.keys(loci)) {
-        if (ignoredSet.has(locus)) continue;
-
-        const locusData = loci[locus];
-        if (!locusData) continue;
-
-        // Используем parseAlleles для правильной фильтрации
-        const parts = parseAlleles(locusData);
-
-        // Проверяем что есть валидные аллели
-        if (parts.length > 0) {
-          processedLoci[locus] = prepareLocusData(locusData);
-          validLociCount++;
-        }
-      }
-
-      return {
-        ...profile,
-        processedLoci,
-        validLociCount
-      };
-    });
-
-    const processedCompare = compareProfiles.map(profile => {
-      const loci = profile.str_data || {};
-      const processedLoci = {};
-      let validLociCount = 0;
-
-      for (const locus of Object.keys(loci)) {
-        if (ignoredSet.has(locus)) continue;
-
-        const locusData = loci[locus];
-        if (!locusData) continue;
-
-        // Используем parseAlleles для правильной фильтрации
-        const parts = parseAlleles(locusData);
-
-        // Проверяем что есть валидные аллели
-        if (parts.length > 0) {
-          processedLoci[locus] = prepareLocusData(locusData);
-          validLociCount++;
-        }
-      }
-
-      return {
-        ...profile,
-        processedLoci,
-        validLociCount
-      };
-    });
+    // duplicate_v5 сам разбирает str_data. Остальным алгоритмам нужны
+    // подготовленные кандидаты и только один текущий эталон.
+    const prepareLoci = comparisonAlgorithm === 'duplicate_v5' ? null : createLocusPreparer(ignoredSet);
+    const prepareProfile = profile => ({ ...profile, processedLoci: prepareLoci(profile.str_data) });
+    const processedCompare = prepareLoci ? compareProfiles.map(prepareProfile) : compareProfiles;
 
     // Выполняем сравнение
     const results = [];
@@ -82,18 +48,22 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
     const candidatesFor = comparisonAlgorithm === 'standard' && useCandidateIndex ? createExactCandidateIndex(processedCompare, minMatches) : null;
     const countSelf = candidatesFor ? createSelfExclusionCounter(processedCompare, searchMode) : null;
 
-    for (let i = 0; i < processedReference.length; i++) {
-      onProgress?.({ status: 'running', completed: i, total: processedReference.length, unit: 'objects' });
-      const refProfile = processedReference[i];
+    for (let i = 0; i < referenceProfiles.length; i++) {
+      onProgress?.({ status: 'running', completed: i, total: referenceProfiles.length, unit: 'objects' });
+      const refProfile = prepareLoci ? prepareProfile(referenceProfiles[i]) : referenceProfiles[i];
       const refLoci = refProfile.processedLoci;
-      const refLociKeys = Object.keys(refLoci);
+      const refLociKeys = prepareLoci ? Object.keys(refLoci) : [];
 
       // Пропускаем эталонные профили с недостаточным количеством локусов
-      if (comparisonAlgorithm === 'standard' && refProfile.validLociCount < minMatches) {
+      if (comparisonAlgorithm === 'standard' && refLociKeys.length < minMatches) {
         continue;
       }
 
       const matches = [];
+      const addMatch = match => {
+        accountSearchResult(resultBudget, match);
+        matches.push(match);
+      };
 
       const candidates = candidatesFor?.(refProfile);
       const comparisons = candidates ?? processedCompare;
@@ -143,7 +113,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
               d.status === 'match' || d.status === 'contamination' || d.status === 'dropout'
             ).length;
 
-            matches.push({
+            addMatch({
               id: compProfile.id,
               sample_name: compProfile.sample_name,
               internal_number: compProfile.internal_number,
@@ -175,7 +145,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
 
           // Минимум совпадений обязателен в обоих режимах поиска задач.
           if (contaminationPasses(matchResult, minMatches)) {
-            matches.push({
+            addMatch({
               id: compProfile.id,
               sample_name: compProfile.sample_name,
               internal_number: compProfile.internal_number,
@@ -223,7 +193,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
               algorithm: 'standard'
             };
 
-            matches.push(matchResult);
+            addMatch(matchResult);
           }
         }
       }
@@ -248,7 +218,7 @@ function compareTaskProfiles({ referenceProfiles, compareProfiles, minMatches = 
     }
 
 
-    onProgress?.({ status: 'running', completed: processedReference.length, total: processedReference.length, unit: 'objects' });
+    onProgress?.({ status: 'running', completed: referenceProfiles.length, total: referenceProfiles.length, unit: 'objects' });
     return { results, comparisons: comparisonCount, candidateComparisons };
 }
 
@@ -264,72 +234,20 @@ function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatc
     // Создаем Set для игнорируемых локусов
     const ignoredSet = new Set(ignoredLoci);
 
-    // Предобработка эталонных профилей
-    const processedReferenceProfiles = referenceProfiles.map(profile => {
-      const loci = profile.str_data || {};
-      const processedLoci = {};
-      let validLociCount = 0;
-
-      for (const locus of Object.keys(loci)) {
-        if (ignoredSet.has(locus)) continue;
-
-        const locusData = loci[locus];
-        if (!locusData) continue;
-
-        const parts = parseAlleles(locusData);
-
-        if (parts.length > 0) {
-          processedLoci[locus] = prepareLocusData(locusData);
-          validLociCount++;
-        }
-      }
-
-      return {
-        id: profile.id,
-        sample_name: profile.sample_name,
-        internal_number: profile.internal_number || profile.sample_name,
-        import_number: extractImportNumber(profile),
-        year: profile.year,
-        loci: profile.str_data || {},
-        processedLoci,
-        validLociCount
-      };
+    const prepareLoci = comparisonAlgorithm === 'duplicate_v5' ? null : createLocusPreparer(ignoredSet);
+    const prepareProfile = profile => ({
+      id: profile.id,
+      task_id: profile.task_id,
+      task_name: profile.task_name,
+      task_owner: profile.task_owner,
+      sample_name: profile.sample_name,
+      internal_number: profile.internal_number || profile.sample_name,
+      import_number: extractImportNumber(profile),
+      year: profile.year,
+      loci: profile.str_data || {},
+      processedLoci: prepareLoci?.(profile.str_data)
     });
-
-    // Предобработка профилей для сравнения
-    const processedCompareProfiles = compareProfiles.map(profile => {
-      const loci = profile.str_data || {};
-      const processedLoci = {};
-      let validLociCount = 0;
-
-      for (const locus of Object.keys(loci)) {
-        if (ignoredSet.has(locus)) continue;
-
-        const locusData = loci[locus];
-        if (!locusData) continue;
-
-        const parts = parseAlleles(locusData);
-
-        if (parts.length > 0) {
-          processedLoci[locus] = prepareLocusData(locusData);
-          validLociCount++;
-        }
-      }
-
-      return {
-        id: profile.id,
-        task_id: profile.task_id,
-        task_name: profile.task_name,
-        task_owner: profile.task_owner,
-        sample_name: profile.sample_name,
-        internal_number: profile.internal_number || profile.sample_name,
-        import_number: extractImportNumber(profile),
-        year: profile.year,
-        loci: profile.str_data || {},
-        processedLoci,
-        validLociCount
-      };
-    });
+    const processedCompareProfiles = compareProfiles.map(prepareProfile);
 
     // Выполняем сравнение
     const results = [];
@@ -337,8 +255,9 @@ function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatc
 
     const candidatesFor = comparisonAlgorithm === 'standard' && useCandidateIndex ? createExactCandidateIndex(processedCompareProfiles, minMatches) : null;
     let completedReferences = 0;
-    for (const refProfile of processedReferenceProfiles) {
-      onProgress?.({ status: 'running', completed: completedReferences++, total: processedReferenceProfiles.length, unit: 'objects' });
+    for (const source of referenceProfiles) {
+      const refProfile = prepareProfile(source);
+      onProgress?.({ status: 'running', completed: completedReferences++, total: referenceProfiles.length, unit: 'objects' });
       const matches = [];
 
       const candidates = candidatesFor?.(refProfile);
@@ -470,7 +389,7 @@ function compareDepartmentProfiles({ referenceProfiles, compareProfiles, minMatc
     }
 
 
-    onProgress?.({ status: 'running', completed: processedReferenceProfiles.length, total: processedReferenceProfiles.length, unit: 'objects' });
+    onProgress?.({ status: 'running', completed: referenceProfiles.length, total: referenceProfiles.length, unit: 'objects' });
     return { results, comparisons: comparisonCount, candidateComparisons };
 }
 

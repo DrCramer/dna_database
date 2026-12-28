@@ -18,7 +18,6 @@ test('Полный поиск обрабатывает 13 000 выбранных
   const auth = require('../src/services/security/authService');
   const { WorkspaceApprovalService } = require('../src/services/workspace/workspaceApprovalService');
   const { MAX_SEARCH_PROFILES } = require('../src/services/workspace/workspaceSearchService');
-  const { readSearchStream } = require('../src/utils/searchProgressProtocol');
   const express = require('express');
   const service = new WorkspaceApprovalService(pool);
   const app = express();
@@ -55,20 +54,34 @@ test('Полный поиск обрабатывает 13 000 выбранных
   }
   await insertProfiles(own, profiles);
   await insertProfiles(other, [foreign]);
-  const call = (path, ids) => fetch(`http://127.0.0.1:${server.address().port}/api/workspace${path}`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ ids })
+  const base = `http://127.0.0.1:${server.address().port}/api/workspace`;
+  const authorization = { Authorization: `Bearer ${token}` };
+  const call = (path, ids, headers) => fetch(base + path, {
+    method: 'POST', headers: { ...authorization, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ ids })
   });
   const ids = profiles.map(profile => profile.id);
   const before = performance.now();
-  const stages = new Set();
-  const search = await call('/full-search/stream', ids);
+  const search = await call('/full-search/stream', ids, { 'X-Workspace-Search-View': 'matches-v1' });
   assert.equal(search.status, 200);
-  const result = await readSearchStream(search, progress => stages.add(progress.stage));
-  t.diagnostic(`Потоковый поиск 13 000 синтетических объектов: ${Math.round(performance.now() - before)} мс`);
-  assert.deepEqual([...stages], ['preparing', 'internal', 'master', 'staff', 'saving', 'complete']);
+  const stream = await search.text();
+  const frames = stream.trim().split('\n').map(line => JSON.parse(line));
+  assert(frames.every(frame => ['progress', 'heartbeat', 'run', 'ready'].includes(frame.type)));
+  const run = frames.find(frame => frame.type === 'run');
+  assert(run?.id);
+  assert.deepEqual(frames.at(-1), { type: 'ready', id: run.id });
+  const stages = new Set(frames.filter(frame => frame.type === 'progress').map(frame => frame.progress.stage));
+  assert.deepEqual([...stages], ['preparing', 'internal', 'colleagues', 'master', 'staff', 'saving', 'complete']);
+  const saved = await fetch(base + '/searches/' + run.id + '?view=matches', { headers: authorization });
+  assert.equal(saved.status, 200);
+  const result = await saved.json();
+  t.diagnostic(`Потоковый поиск 13 000 синтетических объектов: ${Math.round(performance.now() - before)} мс, поток ${Buffer.byteLength(stream)} байт`);
+  assert.equal(result.id, run.id);
+  assert.equal(result.state, 'complete');
   assert.equal(result.referenceCounts.workspace, profiles.length);
   assert.equal(result.profiles.length, profiles.length);
-  assert(result.profiles.every(proof => proof.state === 'CHECKED'));
+  assert(result.profiles.every(proof => proof.state === 'CHECKED' && Object.keys(proof).length === 1));
+  assert.deepEqual(result.staff, []);
+  assert(result.internal.results.every(group => !Object.hasOwn(group, 'exportMatches')));
   assert(result.internal.results.some(group => group.reference.id === ids[99] && group.matches.some(match => match.id === ids[100])));
   assert(!result.internal.results.some(group => group.matches.some(match => match.id === foreign.id)));
   const { rows: [{ count }] } = await pool.query("SELECT count(*)::int AS count FROM workspace_search_profiles WHERE search_run_id=$1 AND state='CHECKED'", [result.id]);

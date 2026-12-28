@@ -1,7 +1,8 @@
 const test = require('node:test'), assert = require('node:assert/strict'), XLSX = require('xlsx');
 const { parseFiles } = require('../src/services/workspace/importSourceService');
 const { restoreKnownImportMetadata, restoreImportAmelogenin } = require('../src/utils/workspaceImportMetadata');
-const { collectWorkspaceImportIssues, getWorkspaceImportIssueContext, formatImportIssueLocation } = require('../src/utils/workspaceImportIssues');
+const { collectWorkspaceImportIssues, deselectExistingObjects, getWorkspaceImportIssueContext, formatImportIssueLocation } = require('../src/utils/workspaceImportIssues');
+const { changedDraftRows } = require('../src/utils/workspaceProfileChanges');
 const { createImportWorkbook, ASSIGNED_HEADER } = require('../src/utils/importWorkbook');
 const { FORMAT, validateObject } = require('../src/utils/objectImportV2');
 const base = { objectNumber: 'SYN-1', draftRowId: 'SYN-id', included: true, year: 2026, expertiseType: 'chs', assignedNumber: '00001', comment: '', strData: { TH01: ['7','9.3'] }, sourceIssues: [] };
@@ -9,6 +10,18 @@ function source(headers, values) {
   const book = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([headers,...values]), 'Импорт');
   return { originalname: 'SYN.xlsx', buffer: XLSX.write(book, { type: 'buffer', bookType: 'xlsx' }) };
 }
+test('Повторяющиеся значения Excel обрабатываются отдельно по локусам и сохраняют адрес каждой ошибки', () => {
+  const headers = ['Объект', 'Год', 'Тип экспертизы', 'AMEL', 'D8S1179', 'TH01'];
+  const rows = parseFiles([source(headers, [1, 2].map(n => ['SYN-' + n, 2026, 'УГ', 'YF', 'YF', '7,9.3']))]).rows;
+  assert.equal(rows.length, 2);
+  rows.forEach((row, i) => {
+    assert.deepEqual(row.strData.AMEL, ['Y']);
+    assert.deepEqual(row.strData.TH01, ['7', '9.3']);
+    assert.deepEqual(row.sourceIssues.map(issue => [issue.locus, issue.cell, issue.rawValue]), [['D8S1179', 'E' + (i + 2), 'YF']]);
+  });
+  assert.notEqual(rows[0].strData.TH01, rows[1].strData.TH01);
+  assert.notEqual(rows[0].strData.D8S1179, rows[1].strData.D8S1179);
+});
 test('Дополнительные колонки реестра не блокируют ЧС: комментарии видны, все исходные значения переживают V2 round-trip', () => {
   const headers = ['Объект','Год','Тип экспертизы',ASSIGNED_HEADER,'TH01','№ постановления','№ рег РЦСМЭ','RT (Small)','Комментарий (подробное описание объекта)','комментарии'];
   const [row] = parseFiles([source(headers, [['SYN-1',2026,'ЧС','00001','7,9.3','SYN-order','SYN-reg','0.123','SYN подробности','SYN дополнительный']])]).rows;
@@ -42,6 +55,22 @@ test('Сводка группирует 100 ошибок по уникальны
   assert.equal(collectWorkspaceImportIssues([base],{errors:[{issues:[{code:'EMPTY_SELECTION',message:'Выберите строки.'}]}]}).globalIssues.length,1);
 });
 
+test('Проверки переиспользуются только для неизменённых строк без серверных замечаний', () => {
+  const cache = new WeakMap();
+  const missing = { ...base, year: null };
+  const stable = { ...base, draftRowId: 'other', assignedNumber: '' };
+  const first = collectWorkspaceImportIssues([missing, stable], null, cache);
+  const corrected = { ...missing, year: 2026 };
+  const next = collectWorkspaceImportIssues([corrected, stable], null, cache);
+  assert.equal(first.rowCount, 2);
+  assert.equal(next.rowCount, 1);
+  assert.equal(first.byRow.get('other'), next.byRow.get('other'));
+  const errors = [{ draftRowId: corrected.draftRowId, issues: [{ code: 'OBJECT_ALREADY_IN_WORKSPACE', message: 'Повтор' }] }];
+  const checked = collectWorkspaceImportIssues([corrected, stable], { errors }, cache);
+  assert.equal(checked.existingRowIds.size, 1);
+  assert.deepEqual(collectWorkspaceImportIssues([corrected, stable], null, cache), next);
+});
+
 test('Совпадения с личным массивом входят в одну группу и сохраняют точный номер на каждой строке', () => {
   const rows = [1, 2].map(n => ({ ...base, draftRowId: 'draft-' + n, objectNumber: 'syn-' + n }));
   const errors = rows.map(row => ({ draftRowId: row.draftRowId, issues: [{
@@ -53,6 +82,33 @@ test('Совпадения с личным массивом входят в од
   assert.deepEqual([...report.groups[0].rowIds], ['draft-1', 'draft-2']);
   assert.deepEqual(report.groups[0].examples.map(example => example.objectNumber), ['SYN-1', 'SYN-2']);
   assert.match(report.byRow.get('draft-2')[0].message, /«SYN-2» \(ЧС, 2026\)/);
+});
+
+test('Снятие выбора охватывает все страницы, сохраняет повторы файла и ручные исключения', () => {
+  const rows = Array.from({ length: 154 }, (_, i) => ({
+    ...base, draftRowId: 'draft-' + i, objectNumber: 'SYN-' + i, included: i !== 80
+  }));
+  const existing = i => ({ draftRowId: 'draft-' + i, issues: [{ code: 'OBJECT_ALREADY_IN_WORKSPACE' }] });
+  const errors = [0, 51, 51, 80, 153, 200].map(existing);
+  errors.push({ draftRowId: 'draft-1', issues: [{ code: 'DUPLICATE_OBJECT' }] });
+  const { existingRowIds } = collectWorkspaceImportIssues(rows, { errors });
+  assert.deepEqual([...existingRowIds], ['draft-0', 'draft-51', 'draft-153']);
+  const next = deselectExistingObjects(rows, existingRowIds);
+  assert.deepEqual(next.filter(row => !row.included).map(row => row.draftRowId), ['draft-0', 'draft-51', 'draft-80', 'draft-153']);
+  assert.equal(next[1], rows[1]);
+  assert.equal(next[80], rows[80]);
+  assert.equal(rows[51].included, true);
+  assert.equal(collectWorkspaceImportIssues(next, { errors }).existingRowIds.size, 0);
+  assert.deepEqual(changedDraftRows(next, rows), [...existingRowIds].map(draftRowId => ({ draftRowId, included: false })));
+});
+
+test('Если все выбранные объекты уже загружены, черновик остаётся без выбранных строк', () => {
+  const rows = [base, { ...base, draftRowId: 'excluded', included: false }];
+  const validation = { errors: [{ draftRowId: base.draftRowId, issues: [{ code: 'OBJECT_ALREADY_IN_WORKSPACE' }] }] };
+  const next = deselectExistingObjects(rows, collectWorkspaceImportIssues(rows, validation).existingRowIds);
+  assert.equal(next.length, rows.length);
+  assert(!next.some(row => row.included));
+  assert.equal(collectWorkspaceImportIssues(next, validation).rowCount, 0);
 });
 
 test('Excel сохраняет локус, исходное значение и точный адрес даже при смещённой таблице', () => {

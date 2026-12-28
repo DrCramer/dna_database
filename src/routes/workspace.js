@@ -9,11 +9,15 @@ const {
   WorkspaceMasterRollbackService
 } = require('../services/workspace/workspaceMasterRollbackService');
 const { MAX_SEARCH_PROFILES, searchSelectionLimitMessage } = require('../services/workspace/workspaceSearchService');
-const { MAX_DELETE_PROFILES, deleteSelectionLimitMessage } = require('../services/workspace/workspaceService');
+const { MAX_DELETE_PROFILES, deleteSelectionLimitMessage, MANUAL_SEARCH_TIMEOUT_MS } = require('../services/workspace/workspaceService');
 const {
   workspaceModeEnabled
 } = require('../services/workspace/workspaceMode');
 const { getImportExamplesArchive } = require('../services/workspace/importExamples');
+const { compactDraft } = require('../services/workspace/draftTransport');
+function draftResponse(req, draft, patches) {
+  return req.get('X-Workspace-Draft-View') === 'compact-v1' ? compactDraft(draft, patches) : draft;
+}
 function workbookDownload(res, filename) {
   res.set({
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -235,7 +239,7 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
     };
     req.once('aborted', cancel);
     res.once('close', cancel);
-    const timeout = setTimeout(() => controller.abort(), 600000);
+    const timeout = setTimeout(() => controller.abort(), MANUAL_SEARCH_TIMEOUT_MS);
     try {
       res.json(await service.fullSearch(req.user, value.ids, value.parameters, controller.signal));
     } finally {
@@ -288,7 +292,11 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
     const { StaffContaminationExcelExportService } = require('../services/audit/staffContaminationExcelExportService');
     workbookDownload(res, 'Контаминации_сотрудников.xlsx').send(await new StaffContaminationExcelExportService().createWorkbookBuffer({ result, colors: options.colors }));
   }));
-  router.get('/searches/:id', handle(async (req, res) => res.json(await service.search(req.user, uuid(req.params.id), { duplicateHistory: true }))));
+  router.get('/searches/:id', handle(async (req, res) => {
+    res.json(await service.search(req.user, uuid(req.params.id), {
+      duplicateHistory: true, matchesOnly: req.query.view === 'matches', archiveView: req.query.view === 'archive'
+    }));
+  }));
   const targets = Joi.object().pattern(/^[0-9a-f-]{36}$/i, Joi.string().guid()).default({});
   router.post('/approval-preview', handle(async (req,res) => {
     const v=check(Joi.object({ids,existingTargets:targets}),req.body);
@@ -340,17 +348,17 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
     if (!req.files?.length || req.files.reduce((s, f) => s + f.size, 0) > 50 * 1024 * 1024) throw Object.assign(new Error('Выберите до 100 файлов, суммарно до 50 МиБ.'), {
       status: 400
     });
-    res.json(await service.createDraft(req.user, req.files));
+    res.json(draftResponse(req, await service.createDraft(req.user, req.files)));
   }));
   router.get('/import-drafts/:id', handle(async (req, res) => {
     const d = await service.draft(req.user, uuid(req.params.id));
-    res.json({
+    res.json(draftResponse(req, {
       id: d.id,
       revision: d.revision,
       rows: d.rows,
       committedAt: d.committed_at,
       resultIds: d.result_ids
-    });
+    }));
   }));
   router.delete('/import-drafts/:id', handle(async (req, res) => {
     res.json(await service.deleteDraft(req.user, uuid(req.params.id)));
@@ -360,7 +368,8 @@ module.exports = function workspaceRouter(service = new WorkspaceMasterRollbackS
       revision,
       rows: Joi.array().max(10000).items(patch).required()
     }), req.body);
-    res.json(await service.patchDraft(req.user, uuid(req.params.id), value.revision, value.rows));
+    const draft = await service.patchDraft(req.user, uuid(req.params.id), value.revision, value.rows);
+    res.json(draftResponse(req, draft, value.rows));
   }));
   for (const op of ['validate', 'export', 'commit']) router.post('/import-drafts/:id/' + op, handle(async (req, res) => {
     const value = check(Joi.object({

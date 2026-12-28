@@ -3,6 +3,7 @@ const {
 } = require('node:crypto');
 const {
   WorkspaceService,
+  MANUAL_SEARCH_TIMEOUT_MS,
   requireUser,
   objectFromDB,
   err
@@ -30,6 +31,7 @@ const {
 } = require('./workspaceCrypto');
 const { collectDuplicatePairs, annotateDuplicateHistory } = require('./workspaceDuplicateHistory');
 const { WORKSPACE_WRITE_ROLES } = require('../../utils/objectTypes');
+const { assertSearchMemory, searchResultBudget, accountSearchResult } = require('../infrastructure/memoryBudget');
 const ALGORITHM_VERSION = 'existing-task-comparison+staff-v5/workspace-3-certain-duplicates';
 const MAX_SEARCH_PROFILES = 20000;
 const searchSelectionLimitMessage = `Для одного поиска выберите не более ${MAX_SEARCH_PROFILES} объектов.`;
@@ -44,6 +46,41 @@ function visitResultProfiles(result, visit) {
     }
   }
   for (const group of result.staff || []) if (group.reference) visit(group.reference, 'workspace');
+}
+
+// Project a freshly decrypted snapshot for the results tabs, never the stored
+// proof or the export. "matches" alone may contain only the first 100 hits.
+function matchesView(result) {
+  const stage = ({ results }) => ({
+    results: results.map(({ reference, matches, exportMatches }) => ({
+      reference, matches: exportMatches || matches
+    }))
+  });
+  return {
+    id: result.id, state: result.state, completedAt: result.completedAt,
+    outdated: result.outdated,
+    parameters: result.parameters, referenceCounts: result.referenceCounts,
+    profiles: result.profiles.map(({ state }) => ({ state })),
+    internal: stage(result.internal), master: stage(result.master),
+    colleagues: result.colleagues,
+    staff: result.staff.filter(group => group.matches.length),
+    staffProfiles: result.staffProfiles
+  };
+}
+
+// For up to 100 matches the preview is already the complete export. Store
+// it once. Existing archive consumers also accept matches without exportMatches.
+function snapshotStage(stage) {
+  return { ...stage, results: stage.results.map(group => {
+    if (!group.exportMatches || group.matches.length !== group.exportMatches.length) return group;
+    const { exportMatches, ...preview } = group;
+    return preview;
+  }) };
+}
+
+function decodeSearchMaster(row) {
+  const profile = decodeMasterRow(row);
+  return { ...searchProfile(profile), expertise_type: profile.expertise_type, full_name: profile.full_name };
 }
 
 function summarizeColleagueMatches(groups, sources, candidates) {
@@ -125,6 +162,7 @@ class WorkspaceSearchService extends WorkspaceService {
       }
     }
     onProgress?.({ stage: 'preparing', status: 'running' });
+    assertSearchMemory();
     if (!execution.readSavedParameters) await this.configureSearch(user, parameters, execution.initialStaffOptions);
     requireUser(user, true);
     const w = await this.workspace(user),
@@ -140,12 +178,11 @@ class WorkspaceSearchService extends WorkspaceService {
       parameters = effectiveSearchParameters(workspace.analysis_parameters);
       // Reuse the comparison snapshot for the references and leave large import provenance in the DB.
       const scope = [w.id, user.id, user.organization_id];
-      working = (await (execution.allProfiles
-        ? reader.query('SELECT * FROM dna_profiles WHERE workspace_id=$1 AND user_id=$2 AND organization_id=$3 AND is_active=true', scope)
-        : reader.query(`SELECT p.id,p.analysis_revision,p.internal_number,p.sample_name,p.import_number,p.year,
-            p.str_data,p.expertise_type,p.full_name,p.task_id,selected.id IS NOT NULL AS selected
-          FROM dna_profiles p LEFT JOIN (SELECT DISTINCT unnest($4::uuid[]) AS id) selected ON selected.id=p.id
-          WHERE p.workspace_id=$1 AND p.user_id=$2 AND p.organization_id=$3 AND p.is_active=true`, [...scope, ids]))).rows;
+      working = (await reader.query(`SELECT p.id,p.analysis_revision,p.internal_number,p.sample_name,p.import_number,p.year,
+          p.str_data,p.expertise_type,p.full_name,p.task_id,selected.id IS NOT NULL AS selected
+        FROM dna_profiles p LEFT JOIN (SELECT DISTINCT unnest($4::uuid[]) AS id) selected ON selected.id=p.id
+        WHERE p.workspace_id=$1 AND p.user_id=$2 AND p.organization_id=$3 AND p.is_active=true`,
+      [...scope, execution.allProfiles ? [] : ids])).rows;
       profiles = execution.allProfiles ? [...working] : working.filter(profile => profile.selected);
       if (!execution.allProfiles && profiles.length !== ids.length) throw err('Один из профилей недоступен.', 403);
       if (!profiles.length) throw err('Нет активных объектов.', 409, 'NO_PROFILES');
@@ -160,10 +197,15 @@ class WorkspaceSearchService extends WorkspaceService {
         ORDER BY p.id`, [user.organization_id, user.id, WORKSPACE_WRITE_ROLES])).rows
         .filter(profile => hasGenotype(profile.str_data));
       const refs = (await reader.query('SELECT * FROM workspace_reference_versions WHERE organization_id=$1', [user.organization_id])).rows[0];
-      master = (await reader.query(`SELECT p.* FROM master_array_profiles p JOIN master_arrays ma ON ma.id=p.master_array_id WHERE p.organization_id=$1 AND p.is_active=true AND ma.is_active=true`, [user.organization_id])).rows.map(row => decodeMasterRow(row));
-      const legacyMasters = (await reader.query("SELECT * FROM dna_profiles WHERE organization_id=$1 AND is_active=true AND profile_type='master'", [user.organization_id])).rows.map(row => decodeMasterRow(row));
+      const masterColumns = 'p.id,p.internal_number,p.sample_name,p.import_number,p.year,p.expertise_type,p.str_data,p.str_data_encrypted,p.sample_name_encrypted';
+      master = (await reader.query(`SELECT ${masterColumns},jsonb_build_object('panelLociOrder',p.metadata->'panelLociOrder') AS metadata,p.metadata_encrypted
+        FROM master_array_profiles p JOIN master_arrays ma ON ma.id=p.master_array_id
+        WHERE p.organization_id=$1 AND p.is_active=true AND ma.is_active=true`, [user.organization_id])).rows.map(decodeSearchMaster);
+      const legacyMasters = (await reader.query(`SELECT ${masterColumns},p.full_name,p.task_id FROM dna_profiles p
+        WHERE p.organization_id=$1 AND p.is_active=true AND p.profile_type='master'`, [user.organization_id])).rows.map(decodeSearchMaster);
       master.push(...legacyMasters);
-      staff = (await reader.query('SELECT * FROM staff_profiles WHERE organization_id=$1 AND is_active=true ORDER BY full_name,id', [user.organization_id])).rows;
+      staff = (await reader.query(`SELECT id,staff_id,full_name,registration_number,year,str_data,source_workspace_profile_id
+        FROM staff_profiles WHERE organization_id=$1 AND is_active=true ORDER BY full_name,id`, [user.organization_id])).rows;
       // Only the exact current published revision can exclude a self-reference.
       // Read all links once, in the same scoped snapshot as the reference arrays.
       staffLinks = (await reader.query(`SELECT pub.workspace_profile_id,pub.published_id
@@ -203,7 +245,9 @@ class WorkspaceSearchService extends WorkspaceService {
       [id, JSON.stringify(profiles.map(profile => ({ id: profile.id, revision: profile.analysis_revision, hash: hashes.get(profile.id) })))]);
       if (signal?.aborted) throw err('Поиск отменён.', 409, 'CANCELLED');
       const eligible = profiles.filter(p => hasGenotype(p.str_data));
+      const resultBudget = searchResultBudget();
       const input = {
+        resultBudget,
         referenceProfiles: eligible,
         minMatches: parameters.minMatches ?? 15,
         ignoredLoci: parameters.ignoredLoci || [],
@@ -222,13 +266,16 @@ class WorkspaceSearchService extends WorkspaceService {
         signal, onProgress: stageProgress('internal')
       });
       onProgress?.({ stage: 'colleagues', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
-      const peerSearch = eligible.length && colleagues.length ? await executeProfiles('colleagues', {
+      const sourceById = new Map(profiles.map(profile => [profile.id, profile]));
+      const referenceCounts = { colleagues: colleagues.length, master: master.length, staff: staff.length, workspace: working.length };
+      const peerGroups = eligible.length && colleagues.length ? summarizeColleagueMatches((await executeProfiles('colleagues', {
         ...input,
         compareProfiles: colleagues,
         searchMode: 'task'
       }, {
         signal, onProgress: stageProgress('colleagues')
-      }) : { results: [] };
+      })).results, sourceById, colleagues) : [];
+      colleagues = null;
       onProgress?.({ stage: 'master', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
       const shared = await executeProfiles('master',{
         ...input,
@@ -243,7 +290,7 @@ class WorkspaceSearchService extends WorkspaceService {
         exclusions.get(link.workspace_profile_id).push(link.published_id);
       }
       onProgress?.({ stage: 'staff', status: 'running', completed: 0, total: eligible.length, unit: 'objects' });
-      const staffResult = await (execution.staff || runStaffSearch)({ referenceProfiles: eligible, staffProfiles: staff,
+      const staffResult = await (execution.staff || runStaffSearch)({ referenceProfiles: eligible, staffProfiles: staff, resultBudget,
         excludedStaffIds: [...exclusions], options: parameters.staffOptions }, { signal, onProgress: stageProgress('staff') });
       // Match the main analyze-task route's final threshold filter, including
       // its fallback when a legacy saved threshold is zero.
@@ -262,11 +309,11 @@ class WorkspaceSearchService extends WorkspaceService {
           comparedLoci: count
         };
       });
-      const sourceById = new Map(profiles.map(profile => [profile.id, profile]));
       const workingById = new Map(working.map(profile => [profile.id, profile]));
       const masterById = new Map(master.map(profile => [profile.id, profile]));
       for (const stage of [internal, shared]) for (const group of stage.results) {
         group.reference.str_data = sourceById.get(group.reference.id)?.str_data || {};
+        accountSearchResult(resultBudget, group.reference);
       }
       // Preserve raw genotypes from the same scoped search snapshot, once per
       // matched staff member. Worker scores/details remain unchanged.
@@ -286,25 +333,24 @@ class WorkspaceSearchService extends WorkspaceService {
         algorithmVersion: ALGORITHM_VERSION,
         parameters,
         internal,
-        colleagues: { results: summarizeColleagueMatches(peerSearch.results, sourceById, colleagues) },
+        colleagues: { results: peerGroups },
         master: shared,
         staff: staffGroups,
         staffProfiles,
         staffExecution: { mode: staffResult.mode, workerCount: staffResult.workerCount, comparisons: staffResult.comparisons },
         profiles: proofs,
-        referenceCounts: {
-          colleagues: colleagues.length,
-          master: master.length,
-          staff: staff.length,
-          workspace: working.length
-        }
+        referenceCounts
       };
       visitResultProfiles(result, (profile, scope) => {
         const source = (scope === 'master' ? masterById : workingById).get(profile.id);
         profile.expertise_type = source?.expertise_type ?? null;
         if (profile.expertise_type === 'staff' && !source.internal_number) profile.full_name = source.full_name;
       });
-      const pairs = collectDuplicatePairs(result);
+      workingById.clear();
+      masterById.clear();
+      working = master = null;
+      assertSearchMemory();
+      const pairs = collectDuplicatePairs(result, { includeMatches: !execution.returnIdOnly });
       const historyScope = [w.id, user.id, user.organization_id, ALGORITHM_VERSION];
       onProgress?.({ stage: 'saving', status: 'running' });
       await this.transaction(async c => {
@@ -329,12 +375,12 @@ class WorkspaceSearchService extends WorkspaceService {
         const { rows: [saved] } = await c.query(`UPDATE workspace_search_runs
           SET state='complete',completed_at=clock_timestamp(),encrypted_result=$1,duplicate_pair_keys=$2,duplicate_history_complete=$3
           WHERE id=$4 RETURNING completed_at::text AS completed_at`,
-        [seal(result), [...pairs.keys.keys()], pairs.complete, id]);
-        await annotateDuplicateHistory(c, pairs, { scope: historyScope, completedAt: saved.completed_at, runId: id });
+        [seal({ ...result, internal: snapshotStage(internal), master: snapshotStage(shared) }), [...pairs.keys.keys()], pairs.complete, id]);
+        if (!execution.returnIdOnly) await annotateDuplicateHistory(c, pairs, { scope: historyScope, completedAt: saved.completed_at, runId: id });
         await execution.complete?.(c,id);
       });
       onProgress?.({ stage: 'complete', status: 'running' });
-      return result;
+      return execution.returnIdOnly ? { id } : result;
     } catch (e) {
       await this.pool.query("UPDATE workspace_search_runs SET state=$1,error_code=$2,completed_at=now() WHERE id=$3", [signal?.aborted ? 'cancelled' : 'failed', e.code || 'SEARCH_FAILED', id]);
       throw e;
@@ -368,15 +414,31 @@ class WorkspaceSearchService extends WorkspaceService {
     [run.workspace_id, user.id, user.organization_id, run.workspace_revision, run.master_revision, [...missing.workspace.keys()], [...missing.master.keys()]]);
     for (const row of rows) for (const profile of missing[row.scope].get(row.id) || []) profile.expertise_type = row.expertise_type;
   }
-  async search(user, id, { duplicateHistory = false } = {}) {
-    requireUser(user);
+  async search(user, id, { duplicateHistory = false, matchesOnly = false, archiveView = false } = {}) {
+    requireUser(user, matchesOnly);
     const {
       rows
     } = await this.pool.query(`SELECT id, workspace_id, workspace_revision, master_revision, state, error_code, encrypted_result, algorithm_version,
-      completed_at::text AS completed_at FROM workspace_search_runs WHERE id=$1 AND owner_id=$2 AND organization_id=$3`, [id, user.id, user.organization_id]);
+      completed_at::text AS completed_at,started_at < now() - interval '${MANUAL_SEARCH_TIMEOUT_MS} milliseconds' AS past_deadline,
+      NOT $4::boolean OR EXISTS (
+        SELECT 1 FROM personal_workspaces w JOIN workspace_reference_versions v ON v.organization_id=w.organization_id
+        WHERE w.id=r.workspace_id AND w.owner_id=$2 AND w.organization_id=$3
+          AND w.analysis_revision=r.workspace_revision AND v.master_revision=r.master_revision AND v.staff_revision=r.staff_revision
+      ) AS current_snapshot
+      FROM workspace_search_runs r WHERE id=$1 AND owner_id=$2 AND organization_id=$3`, [id, user.id, user.organization_id, matchesOnly]);
     if (!rows.length) throw err('Поиск недоступен.', 404);
     const run = rows[0];
-    const result = {
+    if (matchesOnly || archiveView) {
+      if (matchesOnly && run.state === 'running' && run.past_deadline) {
+        throw err('За 10 минут сервер не подтвердил завершение поиска. Результат не сохранён. Повторите полный поиск.', 409, 'SEARCH_UNCONFIRMED');
+      }
+      if (run.state !== 'complete') return { id: run.id, state: run.state, errorCode: run.error_code };
+      if (matchesOnly && (!run.current_snapshot || run.algorithm_version !== ALGORITHM_VERSION)) {
+        throw err('После проверки изменились данные или настройки. Выполните полный поиск заново.', 409, 'SEARCH_STALE');
+      }
+      if (!run.encrypted_result || !run.completed_at) throw err('Результат поиска не сохранён. Повторите поиск.', 409, 'SEARCH_INCOMPLETE');
+    }
+    let result = {
       id: run.id,
       state: run.state,
       errorCode: run.error_code,
@@ -384,6 +446,10 @@ class WorkspaceSearchService extends WorkspaceService {
       completedAt: run.completed_at,
       outdated: run.algorithm_version !== ALGORITHM_VERSION
     };
+    if (matchesOnly || archiveView) result = matchesView(result);
+    else for (const stage of [result.internal, result.master]) for (const group of stage?.results || []) {
+      if (!group.exportMatches && group.matches?.length === group.matchCount) group.exportMatches = group.matches;
+    }
     if (run.state === 'complete' && run.encrypted_result) await this.restoreResultTypes(result, run, user);
     if (duplicateHistory && !result.outdated && run.state === 'complete' && run.encrypted_result && run.completed_at) {
       await annotateDuplicateHistory(this.pool, collectDuplicatePairs(result), {

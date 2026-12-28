@@ -18,9 +18,11 @@ export default function WorkspaceSearchProgress({ progress, selectedCount, onCan
   const determinate = !queued && !cancelling && Number.isFinite(progress.completed) && progress.total > 0;
   const percent = determinate ? Math.floor(Math.min(1, Math.max(0, progress.completed / progress.total)) * 100) : undefined;
   const stageIndex = ['saving','complete'].includes(progress.stage) ? stages.length : stages.findIndex(([key]) => key === progress.stage);
-  const cancellable = !['saving','complete'].includes(progress.stage) && !cancelling;
-  const caption = cancelling ? 'Отменяем поиск…' : queued ? 'Ожидаем свободные потоки' : labels[progress.stage] || labels.preparing;
-  const statusText = cancelling ? 'Останавливаем текущую операцию'
+  const reconnecting = progress.status === 'reconnecting';
+  const cancellable = !['saving','complete'].includes(progress.stage) && !cancelling && !reconnecting;
+  const caption = reconnecting ? 'Проверяем состояние поиска' : cancelling ? 'Отменяем поиск…' : queued ? 'Ожидаем свободные потоки' : labels[progress.stage] || labels.preparing;
+  const statusText = reconnecting ? 'Запрашиваем сохранённый результат без повторного поиска'
+    : cancelling ? 'Останавливаем текущую операцию'
     : queued ? 'Поиск начнётся, когда освободятся ресурсы'
       : progress.stage === 'complete' ? 'Загружаем результаты поиска'
         : progress.stage === 'saving' ? 'Записываем статусы проверенных профилей'

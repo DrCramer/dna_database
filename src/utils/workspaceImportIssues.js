@@ -26,27 +26,47 @@ function formatImportIssueLocation(context, includeFile = false) {
   return [includeFile && context.filename, context.sheet, position].filter(Boolean).join(' · ');
 }
 
-function collectWorkspaceImportIssues(rows, validation) {
+function rowIssues(row, serverIssues) {
+  const issues = [...(row.sourceIssues || []), ...objectMetadataIssues(row, { requireAssignedNumber: true }), ...(serverIssues || [])];
+  if (issues.length < 2) return issues;
+  const seen = new Set();
+  return issues.filter(issue => {
+    const key = JSON.stringify([issue.code, issue.locus, issue.column, issue.cell, issue.message]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function collectWorkspaceImportIssues(rows, validation, rowCache) {
   const server = new Map(), globalIssues = [];
   for (const entry of validation?.errors || []) {
     if (!entry.draftRowId) { globalIssues.push(...(entry.issues || [])); continue; }
     server.set(entry.draftRowId, [...(server.get(entry.draftRowId) || []), ...(entry.issues || [])]);
   }
-  const byRow = new Map(), groups = new Map();
+  const byRow = new Map(), groups = new Map(), existingRowIds = new Set();
   let rowCount = 0;
   for (const row of rows) {
-    const id = rowId(row), seen = new Set();
-    const issues = [...(row.sourceIssues || []), ...objectMetadataIssues(row, { requireAssignedNumber: true }), ...(server.get(id) || [])].filter(issue => {
-      const key = JSON.stringify([issue.code, issue.locus, issue.column, issue.cell, issue.message]);
-      if (seen.has(key)) return false;
-      seen.add(key); return true;
-    });
+    const id = rowId(row), serverIssues = server.get(id);
+    // The editor replaces changed rows. Only reuse local checks by object
+    // identity, never results of /validate or a previous duplicate check.
+    let local = !serverIssues && rowCache?.get(row);
+    if (!local) {
+      const issues = rowIssues(row, serverIssues);
+      const keys = issues.map(issue => JSON.stringify([issue.code, issue.locus, issue.column, groupedMessages.get(issue.code) ?? issue.message]));
+      local = { issues, keys };
+      if (!serverIssues) rowCache?.set(row, local);
+    }
+    const { issues, keys } = local;
     byRow.set(id, issues);
     if (!row.included || !issues.length) continue;
     rowCount++;
-    for (const issue of issues) {
+    // Only the server can identify an existing personal profile. Repeats
+    // within the file (DUPLICATE_OBJECT) still need a user decision.
+    if (serverIssues?.some(issue => issue.code === 'OBJECT_ALREADY_IN_WORKSPACE')) existingRowIds.add(id);
+    for (let i = 0; i < issues.length; i++) {
+      const issue = issues[i], key = keys[i];
       const message = groupedMessages.get(issue.code) ?? issue.message;
-      const key = JSON.stringify([issue.code, issue.locus, issue.column, message]);
       if (!groups.has(key)) groups.set(key, { key, message, code: issue.code, locus: issue.locus, column: issue.column, rowIds: new Set(), examples: [] });
       const group = groups.get(key);
       if (group.rowIds.has(id)) continue;
@@ -57,6 +77,11 @@ function collectWorkspaceImportIssues(rows, validation) {
       }
     }
   }
-  return { byRow, rowCount, globalIssues, groups: [...groups.values()].sort((a, b) => b.rowIds.size - a.rowIds.size) };
+  return { byRow, rowCount, globalIssues, existingRowIds, groups: [...groups.values()].sort((a, b) => b.rowIds.size - a.rowIds.size) };
 }
-module.exports = { collectWorkspaceImportIssues, getWorkspaceImportIssueContext, formatImportIssueLocation };
+
+function deselectExistingObjects(rows, existingRowIds) {
+  return rows.map(row => row.included && existingRowIds.has(rowId(row)) ? { ...row, included: false } : row);
+}
+
+module.exports = { collectWorkspaceImportIssues, deselectExistingObjects, getWorkspaceImportIssueContext, formatImportIssueLocation };

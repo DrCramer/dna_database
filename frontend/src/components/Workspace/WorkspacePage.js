@@ -6,11 +6,12 @@ import { canTransferStaffName, transferStaffName } from '../../../../src/utils/s
 import MasterApprovalDialog, { MasterPublicationHistory } from './MasterApprovalDialog';
 import WorkspaceStaffSettings from './WorkspaceStaffSettings';
 import WorkspaceSearchProgress from './WorkspaceSearchProgress';
+import WorkspaceGenotypeEditor from './WorkspaceGenotypeEditor';
 import WorkspaceImportIssues, { WorkspaceImportIssue } from './WorkspaceImportIssues';
-import { collectWorkspaceImportIssues } from '../../../../src/utils/workspaceImportIssues';
-import { readSearchStream } from '../../../../src/utils/searchProgressProtocol';
+import { collectWorkspaceImportIssues, deselectExistingObjects } from '../../../../src/utils/workspaceImportIssues';
+import { loadSearchResult, readSearchStream } from '../../../../src/utils/searchProgressProtocol';
 import { staffSearchOptions } from '../../../../src/utils/staffSearchOptions';
-import { WORKSPACE_PROFILE_FIELDS, changedWorkingProfiles } from '../../../../src/utils/workspaceProfileChanges';
+import { changedDraftRows, changedWorkingProfiles, mergeDraftResponse, reconcileDraftRows } from '../../../../src/utils/workspaceProfileChanges';
 import { storedComparisonColors } from './WorkspaceDuplicateResults';
 import WorkspaceSearchResultTabs from './WorkspaceSearchResultTabs';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -24,6 +25,7 @@ import { groupRowsWithoutYearByExpertise } from '../../../../src/utils/workspace
 const states = {
   NOT_CHECKED: 'Не проверен',
   CHECKING: 'Проверяется',
+  SEARCH_UNCONFIRMED: 'Поиск не завершён',
   NO_GENOTYPE: 'Нет генотипа',
   CHECKED: 'Проверен',
   STALE: 'Проверка устарела',
@@ -35,7 +37,7 @@ const states = {
 };
 const isReadyForPublication = row => row.approvalState !== 'pending' &&
   (row.readyForMasterApproval || (row.searchState || row.state) === 'CHECKED');
-const fields = ['included', ...WORKSPACE_PROFILE_FIELDS];
+const DRAFT_PATCH_LIMIT = 10000;
 const profileCollator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
 function saveFile(blob, filename) {
   const url = URL.createObjectURL(blob),
@@ -48,6 +50,10 @@ function saveFile(blob, filename) {
 function savedStaffOptions() {
   try { return staffSearchOptions(JSON.parse(localStorage.getItem('genotypeAnalysisSettings') || '{}')); }
   catch { return staffSearchOptions(); }
+}
+function isEmptyGenotype(row) {
+  for (const locus in row.strData) if (row.strData[locus]?.length) return false;
+  return true;
 }
 function checkDraft(draft) {
   if (!draft?.id || !Array.isArray(draft.rows)) {
@@ -95,8 +101,6 @@ export default function WorkspacePage({
     [bulkScope, setBulkScope] = useState('selected'),
     [bulkExpertise, setBulkExpertise] = useState(''),
     [undo, setUndo] = useState(null),
-    [details, setDetails] = useState(null),
-    [genotypeText, setGenotypeText] = useState(''),
     [minMatches, setMinMatches] = useState(15),
     [algorithm, setAlgorithm] = useState('standard');
   const commentListId = useId();
@@ -128,10 +132,11 @@ export default function WorkspacePage({
   const [staffOptions, setStaffOptions] = useState(savedStaffOptions);
   const [staffSettingsOpen, setStaffSettingsOpen] = useState(false);
   const [searchProgress, setSearchProgress] = useState(null);
+  const [retrySearch, setRetrySearch] = useState(null);
   const searchController = useRef(null);
   const settingsWrite = useRef(null);
   useEffect(() => {
-    setSearchProgress(null); setBusy(false); settingsWrite.current = null;
+    setSearchProgress(null); setRetrySearch(null); setBusy(false); settingsWrite.current = null;
     return () => { searchController.current?.abort(); searchController.current = null; };
   }, [mode, user.id, user.organization_id]);
   const resultColors = useMemo(storedComparisonColors, [result?.id]);
@@ -139,19 +144,9 @@ export default function WorkspacePage({
   const [issueGroup, setIssueGroup] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [dragging, setDragging] = useState(false);
-  const [editorError, setEditorError] = useState('');
-  const [locusEdits, setLocusEdits] = useState({});
   const dragDepth = useRef(0),
-    editorDialog = useRef(null),
+    editorRef = useRef(null),
     actionsMenu = useRef(null);
-  useEffect(() => {
-    if (!details || !editorDialog.current) return undefined;
-    const dialog = editorDialog.current;
-    dialog.showModal();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, [details]);
   const draftRef = useRef(null),
     rowsRef = useRef([]),
     saveInFlight = useRef(null);
@@ -185,6 +180,7 @@ export default function WorkspacePage({
       signal,
       headers: {
         Authorization: `Bearer ${localStorage.getItem('token')}`,
+        ...(path.startsWith('/import-drafts') ? { 'X-Workspace-Draft-View': 'compact-v1' } : {}),
         ...(body instanceof FormData ? {} : {
           'Content-Type': 'application/json'
         })
@@ -194,10 +190,10 @@ export default function WorkspacePage({
       } : {})
     });
     if (!response.ok) {
-      const failure = await response.json();
+      const failure = await response.json().catch(() => ({})) || {};
       const more = failure.code !== 'WORKSPACE_IMPORT_DUPLICATES' && Array.isArray(failure.details)
         ? failure.details.flatMap(i => i.issues || [i]).map(i => i.message).filter(Boolean).join('\n') : '';
-      throw Object.assign(Error([failure.message, more].filter(Boolean).join('\n')), {
+      throw Object.assign(Error([failure.message || `Сервер отклонил запрос (HTTP ${response.status}).`, more].filter(Boolean).join('\n')), {
         status: response.status,
         code: failure.code,
         details: failure.details
@@ -234,7 +230,6 @@ export default function WorkspacePage({
     setBulkComment('');
     setBulkExpertise('');
     setUndo(null);
-    setDetails(null);
     setEditingId(null);
     setQuery('');
     setViewFilter('all');
@@ -268,7 +263,6 @@ export default function WorkspacePage({
     setError('');
     setBulkComment('');
     setBulkExpertise('');
-    setDetails(null);
     setViewFilter('all');
     setIssueGroup(null);
     setEditingId(null);
@@ -312,8 +306,15 @@ export default function WorkspacePage({
       setLoadState({ key: loadKey, status: 'ready' });
       const searchRun=new URLSearchParams(window.location.search).get('searchRun');
       if(searchRun&&/^[\da-f-]{36}$/i.test(searchRun)) {
-        const saved=await api('/searches/'+encodeURIComponent(searchRun),undefined,'GET',false,controller.signal);
-        if(alive&&saved.state==='complete'){setResult(saved);setActiveView('results');setNotice('Открыт сохранённый результат. Актуальность профилей показана в личном массиве.');}
+        const saved = await api('/searches/' + encodeURIComponent(searchRun) + '?view=archive', undefined, 'GET', false, controller.signal);
+        if (!alive) return;
+        if (saved.id !== searchRun.toLowerCase() || saved.state !== 'complete') {
+          setError('У этого поиска нет готового результата. Проверьте статус объектов в личном массиве.');
+          return;
+        }
+        setResult(saved);
+        setActiveView('results');
+        setNotice('Открыт сохранённый результат. Актуальность профилей показана в личном массиве.');
       }
     }).catch(e => {
       if (alive && !controller.signal.aborted) {
@@ -331,7 +332,8 @@ export default function WorkspacePage({
       upload([preparedFile.file]);
     }
   }, [preparedFile, isImport, canUpload, user.id, user.organization_id]);
-  const importIssues = useMemo(() => isImport ? collectWorkspaceImportIssues(rows, validation) : null, [isImport, rows, validation]);
+  const issueCache = useMemo(() => new WeakMap(), [draft?.id]);
+  const importIssues = useMemo(() => isImport ? collectWorkspaceImportIssues(rows, validation, issueCache) : null, [isImport, rows, validation, issueCache]);
   const groupRows = issueGroup && importIssues?.groups.find(group => group.key === issueGroup)?.rowIds;
   useEffect(() => { if (issueGroup && !groupRows) { setIssueGroup(null); setViewFilter('all'); } }, [issueGroup, groupRows]);
   useEffect(() => {
@@ -339,18 +341,23 @@ export default function WorkspacePage({
   }, [isImport, importIssues, error]);
   const id = row => row.draftRowId || row.id,
     visible = useMemo(() => {
-      let filtered = viewFilter === 'all' ? rows : rows.filter(row => viewFilter === 'selected' && (isImport ? row.included : selected.has(row.id)) || viewFilter === 'empty' && !Object.values(row.strData || {}).some(value => value.length) || viewFilter === 'issues' && ((row.sourceIssues || []).length || (isImport ? importIssues.byRow.get(row.draftRowId)?.length : objectMetadataIssues(row).length) || validation?.errors.some(item => item.draftRowId === row.draftRowId && item.issues.length)) || viewFilter === 'ready' && isReadyForPublication(row) || viewFilter === 'stale' && !isReadyForPublication(row) && ['STALE', 'NOT_CHECKED', 'INSUFFICIENT_DATA', 'ROLLED_BACK'].includes(row.state));
+      let filtered = viewFilter === 'all' ? rows : rows.filter(row =>
+        viewFilter === 'selected' && (isImport ? row.included : selected.has(row.id)) ||
+        viewFilter === 'empty' && isEmptyGenotype(row) ||
+        viewFilter === 'issues' && (isImport ? importIssues.byRow.get(id(row))?.length : row.sourceIssues?.length || objectMetadataIssues(row).length) ||
+        viewFilter === 'ready' && isReadyForPublication(row) ||
+        viewFilter === 'stale' && !isReadyForPublication(row) && ['STALE', 'NOT_CHECKED', 'INSUFFICIENT_DATA', 'ROLLED_BACK', 'SEARCH_UNCONFIRMED'].includes(row.state));
       if (groupRows) filtered = filtered.filter(row => groupRows.has(id(row)));
       const search = query.toLowerCase();
       if (search && !previewOnly) filtered = filtered.filter(row => `${row.objectNumber} ${row.expertiseType === 'chs' ? row.assignedNumber || '' : ''} ${row.year ?? ''} ${types[row.expertiseType] || ''} ${row.fullName || ''} ${row.comment || ''}`.toLowerCase().includes(search));
       const value = row => sort.field.startsWith('locus:') ? (row.strData[sort.field.slice(6)] || []).join(',') : row[sort.field] ?? '';
       return sort.field && !previewOnly ? [...filtered].sort((a, b) => profileCollator.compare(value(a), value(b)) * sort.direction) : filtered;
-    }, [rows, query, sort, viewFilter, selected, isImport, validation, importIssues, groupRows, previewOnly]);
+    }, [rows, query, sort, viewFilter, selected, isImport, importIssues, groupRows, previewOnly]);
   useEffect(() => {
     setPage(current => Math.min(current, Math.max(0, Math.ceil(visible.length / 50) - 1)));
   }, [visible.length]);
-  const included = useMemo(() => rows.filter(row => isImport ? row.included : selected.has(row.id)), [rows, isImport, selected]),
-    countEmpty = rs => rs.filter(row => !Object.values(row.strData || {}).some(a => a.length)).length;
+  const included = useMemo(() => rows.filter(row => isImport ? row.included : selected.has(row.id)), [rows, isImport, selected]);
+  const emptyCount = useMemo(() => isImport ? included.reduce((n, row) => n + Number(isEmptyGenotype(row)), 0) : 0, [isImport, included]);
   const loci = useMemo(() => isImport ? [] : orderNormalizedLoci(getAnalysisLoci(rows)), [isImport, rows]);
   function sortHeader(field, label, className) {
     return <th className={className} scope="col" aria-sort={!previewOnly && sort.field === field ? sort.direction === 1 ? 'ascending' : 'descending' : 'none'}><button type="button" className="workspace-sort" disabled={previewOnly} onClick={() => {
@@ -460,7 +467,7 @@ export default function WorkspacePage({
   }
   const affected = bulkByExpertise
     ? expertiseYearGroups.get(geneticObjectKey(bulkExpertise))?.rows ?? []
-    : rows.filter(row => bulkScope === 'all' || bulkScope === 'empty' || (isImport ? row.included : selected.has(row.id)));
+    : bulkScope === 'all' || bulkScope === 'empty' ? rows : included;
   function bulk(field, value) {
     if (value === '' || value == null) {
       setError('Выберите значение перед применением.');
@@ -501,32 +508,54 @@ export default function WorkspacePage({
     setValidation(null);
     setNotice(`ФИО перенесены: ${candidates.length}. Укажите год. Регистрационные номера сотрудников необязательны.`);
   }
-  async function saveDraft() {
-    if (saveInFlight.current) await saveInFlight.current;
-    const snapshot = rowsRef.current,
-      current = draftRef.current;
-    const previous = new Map((initial.current || []).map(row => [row.draftRowId, row]));
-    const changed = snapshot.filter(row => JSON.stringify(previous.get(row.draftRowId)) !== JSON.stringify(row));
-    if (!changed.length) return current;
-    const patches = changed.map(row => ({
-      draftRowId: row.draftRowId,
-      ...Object.fromEntries(fields.filter(key => row[key] !== undefined).map(key => [key, row[key]]))
-    }));
-    for (const patch of patches) {
-      const row = snapshot.find(r => r.draftRowId === patch.draftRowId);
-      if (!row._manualReview && JSON.stringify(previous.get(patch.draftRowId)?.strData) === JSON.stringify(patch.strData)) delete patch.strData;
+  function skipExisting(upload) {
+    const existing = importIssues.existingRowIds;
+    if (busy || !canEdit || !existing.size) return;
+    const nextRows = deselectExistingObjects(rows, existing);
+    const remaining = included.length - existing.size;
+    setUndo(rows);
+    setRows(nextRows);
+    setValidation(null);
+    setIssueGroup(null);
+    setViewFilter(remaining ? 'selected' : 'all');
+    setQuery('');
+    setPage(0);
+    setError('');
+    if (upload && remaining) {
+      // The next render has not updated rowsRef yet. Save this exact selection.
+      return action('commit', nextRows);
     }
-    const promise = api('/import-drafts/' + current.id + '/rows', {
-      revision: current.revision,
-      rows: patches
-    }, 'PATCH').then(next => {
-      checkDraft(next);
-      initial.current = next.rows;
-      draftRef.current = next;
-      setDraft(next);
-      if (rowsRef.current === snapshot) setRows(next.rows);
+    setNotice(remaining
+      ? `Снят выбор с дублей: ${existing.size}. Осталось выбранных объектов: ${remaining}.`
+      : 'Все выбранные объекты уже есть в «Моих генотипах». Выбор снят, ничего не загружено.');
+  }
+  async function saveDraft(selection) {
+    while (saveInFlight.current) await saveInFlight.current;
+    const snapshot = selection ?? rowsRef.current;
+    const patches = changedDraftRows(snapshot, initial.current || []);
+    if (!patches.length) return draftRef.current;
+    const promise = (async () => {
+      let next = draftRef.current;
+      for (let offset = 0; offset < patches.length; offset += DRAFT_PATCH_LIMIT) {
+        const batch = patches.slice(offset, offset + DRAFT_PATCH_LIMIT);
+        const response = await api('/import-drafts/' + next.id + '/rows', {
+          revision: next.revision, rows: batch
+        }, 'PATCH');
+        if (workspaceScope.current !== storageKey || draftRef.current?.id !== next.id) {
+          throw Error('Черновик изменился. Откройте его заново.');
+        }
+        next = mergeDraftResponse(next, response, batch);
+        initial.current = next.rows;
+        draftRef.current = next;
+        setDraft(next);
+      }
+      // An immediate export/commit can resume before React renders the response.
+      const live = rowsRef.current;
+      const reconciled = reconcileDraftRows(live, snapshot, next.rows);
+      rowsRef.current = reconciled;
+      setRows(current => current === live ? reconciled : reconcileDraftRows(current, snapshot, next.rows));
       return next;
-    });
+    })();
     saveInFlight.current = promise;
     try {
       return await promise;
@@ -534,15 +563,18 @@ export default function WorkspacePage({
       saveInFlight.current = null;
     }
   }
+  const draftPending = useMemo(() => Boolean(isImport && draft && rows !== draft.rows &&
+    changedDraftRows(rows, draft.rows).length), [isImport, rows, draft]);
   useEffect(() => {
-    if (!isImport || !draft || busy || JSON.stringify(rows) === JSON.stringify(initial.current)) return undefined;
+    if (!draftPending || busy) return undefined;
     const timer = setTimeout(() => {
-      if (importController.current) return;
+      // Pending edits are rescheduled when the in-flight revision arrives.
+      if (importController.current || saveInFlight.current) return;
       setAutoSaving(true);
       saveDraft().catch(e => setError(e.message)).finally(() => setAutoSaving(false));
     }, 800);
     return () => clearTimeout(timer);
-  }, [rows, draft?.revision, busy, isImport]);
+  }, [rows, draft?.revision, busy, draftPending]);
   async function saveSearchSettings(parameters) {
     const token = localStorage.getItem('token');
     const pending = Promise.resolve(settingsWrite.current).catch(() => {}).then(() => {
@@ -632,13 +664,30 @@ export default function WorkspacePage({
       setBusy(false);
     }
   }
-  async function action(name) {
+  async function searchResults(controller, reportProgress, retry, ids) {
+    const { signal } = controller;
+    const loadResult = id => api('/searches/' + encodeURIComponent(id) + '?view=matches', undefined, 'GET', false, signal);
+    if (retry) return loadSearchResult(retry.id, loadResult, signal);
+    await settingsWrite.current;
+    const response = await fetch('/api/workspace/full-search/stream', {
+      method: 'POST', signal,
+      headers: {
+        Authorization: 'Bearer ' + localStorage.getItem('token'), 'Content-Type': 'application/json',
+        Accept: 'application/x-ndjson', 'X-Workspace-Search-View': 'matches-v1'
+      },
+      body: JSON.stringify({ ids, parameters: { staffOptions }, useStaffFallback: true })
+    });
+    return readSearchStream(response, reportProgress, { loadResult, signal });
+  }
+  async function action(name, selection) {
     if (searchController.current) return;
     if (actionsMenu.current) actionsMenu.current.open = false;
-    const controller = name === 'search' && !isImport ? new AbortController() : null;
+    const retry = name === 'loadSearch' ? retrySearch : null;
+    const controller = (name === 'search' || retry) && !isImport ? new AbortController() : null;
+    setRetrySearch(null);
     if (controller) {
       searchController.current = controller;
-      setSearchProgress({ stage: 'preparing', status: 'running' });
+      setSearchProgress(retry ? { status: 'reconnecting', count: retry.count } : { stage: 'preparing', status: 'running' });
     }
     const reportProgress = progress => { if (searchController.current === controller) setSearchProgress(progress); };
     setBusy(true);
@@ -646,7 +695,7 @@ export default function WorkspacePage({
     setNotice('');
     try {
       if (isImport) {
-        const d = await saveDraft();
+        const d = await saveDraft(selection);
         const valid = await api('/import-drafts/' + d.id + '/validate', {
           revision: d.revision
         });
@@ -660,7 +709,9 @@ export default function WorkspacePage({
             revision: d.revision,
             idempotencyKey: commitKey.current
           });
-          setNotice(`Загружено объектов: ${done.ids.length}. Откройте «Мои генотипы» для полного поиска.`);
+          setNotice(selection
+            ? `Загружено новых объектов: ${done.ids.length}. Пропущено дублей: ${importIssues.existingRowIds.size}.`
+            : `Загружено объектов: ${done.ids.length}. Откройте «Мои генотипы» для полного поиска.`);
           resetImportDraft(d.id);
         } else {
           saveFile(await api('/import-drafts/' + d.id + '/export', {
@@ -677,22 +728,12 @@ export default function WorkspacePage({
         }
         if (['search', 'publish', 'send', 'export'].includes(name)) await saveWorking(controller ? { signal: controller.signal, onProgress: reportProgress } : undefined);
         const ids = [...selected];
-        if (!ids.length) throw Error('Выберите объекты.');
+        if (!ids.length && !retry) throw Error('Выберите объекты.');
         if (name === 'export') saveFile(await api('/profiles/export', {
           ids
         }, 'POST', true), 'Генотипы_' + formatDateOnlyRu(new Date()) + '.xlsx');
-        if (name === 'search') {
-          await settingsWrite.current;
-          const response = await fetch('/api/workspace/full-search/stream', {
-            method: 'POST', signal: controller.signal,
-            headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json', Accept: 'application/x-ndjson' },
-            body: JSON.stringify({
-              ids,
-              parameters: { staffOptions },
-              useStaffFallback: true
-            })
-          });
-          const found = await readSearchStream(response, reportProgress);
+        if (controller) {
+          const found = await searchResults(controller, reportProgress, retry, ids);
           const currentSearch = () => searchController.current === controller && !controller.signal.aborted;
           if (!currentSearch()) return;
           setResult(found);
@@ -742,7 +783,12 @@ export default function WorkspacePage({
         return;
       }
       if (controller?.signal.aborted) setNotice('Поиск отменён. Неполный результат не используется.');
-      else setError(e.message);
+      else if (controller && e.retryRunId) {
+        setRetrySearch({ id: e.retryRunId, count: retry?.count ?? selected.size, message: e.message });
+        setError(e.message);
+      } else if (controller && e instanceof TypeError) {
+        setError('Не удалось связаться с сервером поиска. Проверьте подключение и состояние сервера.');
+      } else setError(e.message);
     } finally {
       if (!controller || searchController.current === controller) {
         if (controller) { searchController.current = null; setSearchProgress(null); }
@@ -751,36 +797,22 @@ export default function WorkspacePage({
     }
   }
   function editGenotype(row) {
-    setDetails(row);
-    setEditorError('');
-    setLocusEdits({});
-    setGenotypeText(JSON.stringify(row.strData, null, 2));
+    editorRef.current?.open(row, isImport ? issuesFor(row) : row.sourceIssues || []);
   }
-  const showStaff = rows.some(row => row.expertiseType === 'staff' || row.fullName);
-  const showAssignedNumber = rows.some(row => row.expertiseType === 'chs' || !row.expertiseType && row.assignedNumber);
-  const staffNameCandidates = isImport ? affected.filter(canTransferStaffName) : [];
+  const showStaff = useMemo(() => rows.some(row => row.expertiseType === 'staff' || row.fullName), [rows]);
+  const showAssignedNumber = useMemo(() => rows.some(row => row.expertiseType === 'chs' || !row.expertiseType && row.assignedNumber), [rows]);
+  const staffNameCandidates = useMemo(() => isImport ? affected.filter(canTransferStaffName) : [], [isImport, affected]);
   const readyRows = useMemo(() => isImport ? [] : rows.filter(isReadyForPublication), [isImport, rows]);
   const readyCount = readyRows.length;
   const dirtyCount = !isImport && initial.current && rows !== initial.current ? changedWorkingProfiles(rows, initial.current).length : 0;
   const issuesFor = row => importIssues?.byRow.get(id(row)) || [];
   const errorCount = importIssues?.rowCount || 0;
-  const draftPending = isImport && initial.current && rows !== initial.current && JSON.stringify(rows) !== JSON.stringify(initial.current);
-  const sourceFiles = isImport ? [...new Set(rows.map(row => row.sourceFilename).filter(Boolean))] : [];
-  const selectable = isImport ? visible.filter(row => !row.provenance?.classification || row.provenance.classification.included) : visible;
+  const sourceFiles = useMemo(() => isImport ? [...new Set(rows.map(row => row.sourceFilename).filter(Boolean))] : [], [isImport, rows]);
+  const selectable = useMemo(() => isImport ? visible.filter(row => !row.provenance?.classification || row.provenance.classification.included) : visible, [isImport, visible]);
   const isSelected = row => isImport ? row.included : selected.has(row.id);
   const allSelected = !!selectable.length && selectable.every(isSelected);
   const pageRows = visible.slice(page * 50, (page + 1) * 50);
   const totalPages = Math.max(1, Math.ceil(visible.length / 50));
-  let genotypePreview;
-  try {
-    genotypePreview = JSON.parse(genotypeText);
-  } catch {
-    genotypePreview = null;
-  }
-  const previewLoci = genotypePreview && !Array.isArray(genotypePreview) && typeof genotypePreview === 'object' ? orderNormalizedLoci(getAnalysisLoci([{
-    strData: genotypePreview
-  }])) : [];
-  const detailIssues = details && isImport ? issuesFor(details) : details?.sourceIssues || [];
   const stateBadge = row => <div><span className="workspace-badge" data-state={row.state || 'NOT_CHECKED'}>{row.expertiseType === 'staff' && row.state === 'PUBLISHED' ? 'В эталонах сотрудников' : states[row.state] || 'Не проверен'}</span>{row.approvalId && <button className="workspace-object-link master-approval-history-link" onClick={() => setApprovalWindow({mode:'history',requestId:row.approvalId})}>Решение и история</button>}{row.decisionComment && <small className="master-approval-decision-note">{row.decisionComment}</small>}</div>;
   const objectNumber = row => row.expertiseType === 'staff' ? 'Регистрационный номер (необязательно)' : row.expertiseType === 'chs' ? 'Номер объекта ЧС' : `№ экспертизы ${extractExpertiseNumber(row.objectNumber) || '—'}`;
   return <div className={`workspace-page ${isImport ? 'workspace-import-page' : 'workspace-profiles-page'}`} aria-label={isImport ? undefined : 'Мои генотипы'} aria-busy={busy && !deleteProgress || loadingProfiles && !previewOnly}>
@@ -798,7 +830,9 @@ export default function WorkspacePage({
       <div className="master-approval-header-actions"><button className="btn btn-secondary" onClick={() => setApprovalWindow({mode:'own-history'})}>Мои заявки</button>{workspace?.canApproveMaster && <button className="btn btn-secondary" onClick={() => setApprovalWindow({mode:'queue'})}>На подтверждении</button>}{canRollbackMasterApproval(user) && <button type="button" className="btn btn-secondary" onClick={() => setApprovalWindow({ mode: 'publications' })}>Публикации мастер-массива</button>}<a className="btn btn-primary" href="/upload"><WorkspaceIcon name="upload" />Загрузить файлы</a></div>
     </div>}
 
-    {error && <div className="workspace-message workspace-message-error" role="alert"><WorkspaceIcon name="alert" /><div>{error}</div>{!isImport && !profilesReady && <button className="btn btn-secondary btn-sm" onClick={() => setLoadAttempt(n => n + 1)}>Повторить загрузку данных</button>}{!!retryFiles.current.length && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => upload(retryFiles.current)}>Повторить загрузку</button>}</div>}
+    {error && <div className="workspace-message workspace-message-error" role="alert"><WorkspaceIcon name="alert" /><div>{error}</div>
+      {retrySearch?.message === error && profilesReady && !dirtyCount && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => action('loadSearch')}>Загрузить результат повторно</button>}
+      {!isImport && !profilesReady && <button className="btn btn-secondary btn-sm" onClick={() => setLoadAttempt(n => n + 1)}>Повторить загрузку данных</button>}{!!retryFiles.current.length && <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => upload(retryFiles.current)}>Повторить загрузку</button>}</div>}
     {notice && <div className="workspace-message workspace-message-success" role="status"><WorkspaceIcon name="check" /><span>{notice}</span>{isImport && !rows.length && <a href="/analysis">Открыть личный массив</a>}</div>}
     {!isImport && <div className={deleteProgress ? 'workspace-delete-status workspace-message' : 'workspace-delete-status'} role="status">
       {deleteProgress && <><span className="workspace-loading-spinner" aria-hidden="true" /><div>
@@ -845,7 +879,10 @@ export default function WorkspacePage({
     {!!rows.length && (isImport || profilesReady || previewOnly) && <>
       {isImport && <div className="workspace-draft-status"><span><strong>{rows.length.toLocaleString('ru-RU')}</strong> объектов из файлов{errorCount > 0 && <span className="workspace-draft-warning"> · требуют внимания: {errorCount}</span>}</span><span><span className={`workspace-save-dot ${autoSaving || draftPending ? 'is-saving' : ''}`} /><span role="status">{autoSaving ? 'Сохраняем правки…' : draftPending ? 'Правки ожидают сохранения' : 'Черновик сохранён'}</span><small>· 24 часа</small></span></div>}
 
-      {isImport && <WorkspaceImportIssues summary={importIssues} validation={validation} activeGroup={issueGroup} onShowGroup={key => { setIssueGroup(key); setViewFilter('issues'); setQuery(''); setPage(0); requestAnimationFrame(() => objectTable.current?.focus()); }} onShowAll={() => { setIssueGroup(null); setViewFilter('all'); setPage(0); }} />}
+      {isImport && <WorkspaceImportIssues summary={importIssues} validation={validation} activeGroup={issueGroup}
+        selectedCount={included.length} disabled={busy || !canEdit} onSkipExisting={skipExisting}
+        onShowGroup={key => { setIssueGroup(key); setViewFilter('issues'); setQuery(''); setPage(0); requestAnimationFrame(() => objectTable.current?.focus()); }}
+        onShowAll={() => { setIssueGroup(null); setViewFilter('all'); setPage(0); }} />}
 
       <section className="workspace-data-card">
         {previewOnly ? <div className="workspace-data-heading" role="status">
@@ -899,6 +936,7 @@ export default function WorkspacePage({
                 setRows(undo);
                 setUndo(null);
                 setValidation(null);
+                setNotice('');
               }}>Отменить массовую правку</button>}
           </section>
         {staffNameCandidates.length > 0 && <div className="workspace-staff-mapping"><WorkspaceIcon name="edit" /><div><strong>ФИО записаны в поле «Объект»</strong><p>Можно перенести имена сотрудников в нужную колонку. Регистрационные номера необязательны.</p></div><button className="btn btn-secondary btn-sm" disabled={busy || !canEdit} onClick={moveStaffNames}>Перенести ФИО ({staffNameCandidates.length})</button></div>}
@@ -937,7 +975,7 @@ export default function WorkspacePage({
                 {showStaff && <td className="workspace-name-column">{editable && row.expertiseType === 'staff' ? <input aria-label="ФИО сотрудника" aria-invalid={issues.some(issue => issue.code === 'FULL_NAME')} className="form-input" value={row.fullName || ''} disabled={busy || !canEdit} onChange={e => change(row, 'fullName', e.target.value)} placeholder="Фамилия Имя Отчество" /> : <span className={row.fullName ? '' : 'workspace-muted'} title={row.fullName || ''}>{row.fullName || '—'}</span>}</td>}
                 <td className="workspace-comment-column">{editable ? <textarea aria-label="Комментарий объекта" className="form-input workspace-comment" rows="1" value={row.comment || ''} disabled={busy || !canEdit} onChange={e => change(row, 'comment', e.target.value)} placeholder="Необязательно" /> : <span className={`workspace-comment-preview ${row.comment ? '' : 'workspace-muted'}`} title={row.comment || ''}>{row.comment || '—'}</span>}</td>
                 <td className="workspace-state-column">{isImport ? <>
-                  <span className="workspace-badge" data-state={issues.length ? 'STALE' : countEmpty([row]) ? 'NO_GENOTYPE' : 'CHECKED'}>{issues.length ? `Замечаний: ${issues.length}` : countEmpty([row]) ? 'Нет генотипа' : 'Готов к загрузке'}</span>
+                  <span className="workspace-badge" data-state={issues.length ? 'STALE' : isEmptyGenotype(row) ? 'NO_GENOTYPE' : 'CHECKED'}>{issues.length ? `Замечаний: ${issues.length}` : isEmptyGenotype(row) ? 'Нет генотипа' : 'Готов к загрузке'}</span>
                   {issues.length > 0 && <div className="workspace-issues">
                     <WorkspaceImportIssue row={row} issue={issues[0]} primary />
                     {issues.length > 1 && <details><summary>Другие замечания ({issues.length - 1})</summary>
@@ -960,7 +998,7 @@ export default function WorkspacePage({
       </section>
 
       {!previewOnly && <div className="workspace-command-bar">
-        <div className="workspace-selection"><span className="workspace-selection-number">{included.length.toLocaleString('ru-RU')}</span><div><strong>Выбрано для обработки</strong><small>{isImport ? `Пустых: ${countEmpty(included)} · требуют внимания: ${errorCount}` : dirtyCount ? `Несохранённых изменений: ${dirtyCount}` : !included.length ? 'Отметьте объекты в таблице' : ''}</small></div></div>
+        <div className="workspace-selection"><span className="workspace-selection-number">{included.length.toLocaleString('ru-RU')}</span><div><strong>Выбрано для обработки</strong><small>{isImport ? `Пустых: ${emptyCount} · требуют внимания: ${errorCount}` : dirtyCount ? `Несохранённых изменений: ${dirtyCount}` : !included.length ? 'Отметьте объекты в таблице' : ''}</small></div></div>
         <div className="workspace-command-actions">{isImport ? <><button className="btn btn-secondary" disabled={busy || !canEdit || !included.length} onClick={() => action('validate')}><WorkspaceIcon name="download" />Подготовить XLSX</button><button className="btn btn-primary" disabled={busy || !canEdit || !included.length} onClick={() => action('commit')}><WorkspaceIcon name="upload" />{busy ? 'Подождите…' : 'Загрузить выбранные'}</button></> : <>
           {!!dirtyCount && <button className="btn btn-secondary" disabled={busy || !canEdit} onClick={() => action('save')}><WorkspaceIcon name="check" />Сохранить изменения</button>}
           <details className="workspace-more-actions" ref={actionsMenu}><summary className="btn btn-secondary">Действия<WorkspaceIcon name="chevron" /></summary><div role="group" aria-label="Действия с выбранными профилями"><button disabled={busy || !canEdit || !included.length} onClick={() => action('export')}><WorkspaceIcon name="download" />Экспортировать выбранные</button>{workspace?.canSubmitMaster && <button disabled={busy || !included.length} onClick={() => action('send')}><WorkspaceIcon name="shield" />Отправить на подтверждение</button>}{workspace?.canManageStaff && <button disabled={busy || !included.length} onClick={() => action('publish')}><WorkspaceIcon name="shield" />Публиковать эталоны сотрудников</button>}<button disabled={busy || !readyCount} onClick={() => setSelected(new Set(readyRows.map(row => row.id)))}><WorkspaceIcon name="check" />Выбрать только готовые</button><button className="workspace-delete-action" disabled={busy || !canEdit || !included.length} onClick={deleteProfiles}><WorkspaceIcon name="delete" />Удалить выбранные</button></div></details>
@@ -997,51 +1035,14 @@ export default function WorkspacePage({
       } />
     </section>}
 
-    {searchProgress && <WorkspaceSearchProgress progress={searchProgress} selectedCount={selected.size} onCancel={() => {
+    {searchProgress && <WorkspaceSearchProgress progress={searchProgress} selectedCount={searchProgress.count ?? selected.size} onCancel={() => {
       setSearchProgress(current => ({ ...current, status: 'cancelling' }));
       searchController.current?.abort();
     }} />}
     {staffSettingsOpen && <WorkspaceStaffSettings options={staffOptions} onClose={() => setStaffSettingsOpen(false)} onSave={saveStaffSettings} />}
     {approvalWindow?.mode === 'publications' ? <MasterPublicationHistory api={api} onClose={() => setApprovalWindow(null)} onChanged={load} /> :
       approvalWindow && <MasterApprovalDialog {...approvalWindow} api={api} userId={user.id} onClose={() => setApprovalWindow(null)} onChanged={load} />}
-    {details && <dialog className="workspace-editor-dialog" ref={editorDialog} aria-label="Генотип и источник объекта" onCancel={() => setDetails(null)} onClick={e => {
-      if (e.target === e.currentTarget) setDetails(null);
-    }}>
-      <div className="workspace-editor-header"><div><h2>Генотип объекта {details.objectNumber || 'Без номера'}<span className="workspace-type" data-type={details.expertiseType}>{types[details.expertiseType] || 'Тип не задан'}</span></h2></div><button className="workspace-icon-button" aria-label="Закрыть окно" onClick={() => setDetails(null)}><WorkspaceIcon name="close" /></button></div>
-      <div className="workspace-editor-body"><div className="workspace-editor-summary"><span><strong>{details.year || '—'}</strong>Год</span><span><strong>{previewLoci.filter(locus => genotypePreview[locus]?.length).length}</strong>Локусов с данными</span><span className="workspace-editor-source" title={details.sourceFilename || details.provenance?.sourceFilename || ''}><WorkspaceIcon name="file" />{details.sourceFilename || details.provenance?.sourceFilename || 'Профиль из личного массива'}</span></div>
-        {details.expertiseType === 'chs' && <p className="workspace-assigned-detail"><strong>{ASSIGNED_HEADER}:</strong> {details.assignedNumber || 'Не указан в исходном Excel'}</p>}
-        <div className="workspace-genotype-grid">{previewLoci.map(locus => <label key={locus}>{locus}<input className="form-input" aria-label={`Аллели ${locus}`} aria-invalid={detailIssues.some(issue => issue.locus === locus) || undefined} readOnly={!canEdit} value={Object.hasOwn(locusEdits, locus) ? locusEdits[locus] : Array.isArray(genotypePreview[locus]) ? genotypePreview[locus].join(',') : String(genotypePreview[locus] ?? '')} onChange={e => {
-              setLocusEdits(current => ({
-                ...current,
-                [locus]: e.target.value
-              }));
-              setGenotypeText(JSON.stringify({
-                ...genotypePreview,
-                [locus]: e.target.value.split(',').map(value => value.trim()).filter(Boolean)
-              }, null, 2));
-              setEditorError('');
-            }} placeholder="Нет данных" /></label>)}</div>
-        {!previewLoci.length && <p className="workspace-no-matches">Локусы не заполнены. Добавьте данные в ручном редакторе.</p>}
-        <details className="workspace-editor-advanced"><summary>Ручной редактор JSON<WorkspaceIcon name="chevron" /></summary><label>Аллели по локусам (JSON)<textarea className="form-input workspace-genotype-editor" readOnly={!canEdit} value={genotypeText} onChange={e => {
-              setGenotypeText(e.target.value);
-              setLocusEdits({});
-              setEditorError('');
-            }} /></label></details>
-        {!!detailIssues.length && <div className="workspace-editor-issues"><strong>Замечания к данным</strong>
-          {detailIssues.map((issue, index) => <WorkspaceImportIssue key={index} row={details} issue={issue} includeFile />)}
-        </div>}
-        {editorError && <p className="workspace-row-error" role="alert">{editorError}</p>}
-      </div>
-      <div className="workspace-editor-footer"><span>Изменения применятся после подтверждения.</span><button className="btn btn-secondary" onClick={() => setDetails(null)}>Закрыть</button><button className="btn btn-primary" disabled={!canEdit} onClick={() => {
-          try {
-            const value = JSON.parse(genotypeText);
-            if (!value || Array.isArray(value) || typeof value !== 'object' || Object.entries(value).some(([locus, alleles]) => !locus.trim() || !Array.isArray(alleles) || alleles.some(allele => typeof allele !== 'string'))) throw Error();
-            change(details, 'strData', value);
-            setDetails(null);
-          } catch {
-            setEditorError('Для каждого локуса нужен массив строк, например: "TH01": ["7", "9.3"].');
-          }
-        }}>Применить генотип</button></div>
-    </dialog>}
+    <WorkspaceGenotypeEditor key={loadKey + ':' + (draft?.id || '')} ref={editorRef}
+      canEdit={canEdit} onApply={(row, value) => change(row, 'strData', value)} />
   </div>;
 }

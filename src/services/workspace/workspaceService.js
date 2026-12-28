@@ -44,6 +44,7 @@ const {
   expertiseTypeLabel
 } = require('../../utils/objectTypes');
 const MAX_DELETE_PROFILES = 20000;
+const MANUAL_SEARCH_TIMEOUT_MS = 10 * 60 * 1000;
 const deleteSelectionLimitMessage = `За одно удаление можно выбрать не более ${MAX_DELETE_PROFILES} объектов.`;
 function normalizeEditedAmelogenin(patch) {
   const alleles = normalizeAmelogeninPair(patch.strData?.AMEL);
@@ -134,8 +135,13 @@ class WorkspaceService {
       : `LEFT JOIN LATERAL(SELECT x.published_id,x.destination FROM workspace_publications x
         WHERE ${activePublication} ORDER BY x.created_at DESC,x.id DESC LIMIT 1) pub ON true`;
     const runScope = `x.workspace_id=$1 AND x.owner_id=$2 AND x.organization_id=$3 ${nightFilter}`;
+    // A hard process exit cannot update the run. Only change the display
+    // after the manual request deadline; never rewrite a run or fall back to
+    // an older proof. Unfinished night jobs are already excluded above.
     const proofColumns = `sp.profile_id,sp.analysis_revision proof_revision,sp.state proof_state,sp.stages proof_stages,
-      x.id,x.state,x.algorithm_version,x.completed_at,x.workspace_revision,x.master_revision,x.staff_revision`;
+      x.id,CASE WHEN x.state='running' AND x.started_at < now() - interval '${MANUAL_SEARCH_TIMEOUT_MS} milliseconds'
+        THEN 'unconfirmed' ELSE x.state END AS state,
+      x.algorithm_version,x.completed_at,x.workspace_revision,x.master_revision,x.staff_revision`;
     const latestProofForProfile = `SELECT ${proofColumns}
       FROM workspace_search_runs x JOIN workspace_search_profiles sp ON sp.search_run_id=x.id AND sp.profile_id=p.id
       WHERE ${runScope} ORDER BY x.started_at DESC,x.id DESC LIMIT 1`;
@@ -243,6 +249,7 @@ class WorkspaceService {
       if (!hasGenotype(p.str_data)) return 'NO_GENOTYPE';
       if (!p.search_id) return 'NOT_CHECKED';
       if (p.run_state === 'running') return 'CHECKING';
+      if (p.run_state === 'unconfirmed') return 'SEARCH_UNCONFIRMED';
       if (!currentSearch(p)) return 'STALE';
       if (p.proof_state === 'INSUFFICIENT_DATA') return 'INSUFFICIENT_DATA';
       const stages = p.proof_stages;
@@ -568,6 +575,7 @@ WHERE p.workspace_id=$1 AND p.user_id=$2 AND p.organization_id=$3 AND p.is_activ
 }
 module.exports = {
   WorkspaceService,
+  MANUAL_SEARCH_TIMEOUT_MS,
   MAX_DELETE_PROFILES,
   deleteSelectionLimitMessage,
   requireUser,

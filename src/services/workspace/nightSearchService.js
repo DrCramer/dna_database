@@ -7,6 +7,7 @@ const {WORKSPACE_WRITE_ROLES}=require('../../utils/objectTypes');
 const {runProfileSearch}=require('../profiles/searchWorkerExecutor');
 const {runStaffSearch}=require('../contamination/staffSearchWorkerExecutor');
 const {seal,unseal}=require('./workspaceCrypto');
+const {accountSearchResult}=require('../infrastructure/memoryBudget');
 const {ALGORITHM_VERSION}=require('./workspaceSearchService');
 const {DEFAULT_POLICY,fromDB,windowAt,nextWindows,formatter}=require('./nightWindow');
 const activeStates=['queued','running','paused','paused_window','retry_wait'];
@@ -147,7 +148,10 @@ class NightSearchService {
         await check();if(controller.signal.aborted)throw controller.signal.reason;
         const refs=input.referenceProfiles.slice(start,start+job.policy.chunkSize);
         let part=checkpointed&&(await this.pool.query('SELECT encrypted_result FROM workspace_search_job_chunks WHERE job_id=$1 AND organization_id=$2 AND owner_id=$3 AND manifest=$4 AND stage=$5 AND chunk_index=$6',[job.id,job.organization_id,job.owner_id,manifest,stage,index])).rows[0];
-        if(part)part=unseal(part.encrypted_result);
+        if(part){
+          part=unseal(part.encrypted_result);
+          for(const group of part.results)accountSearchResult(input.resultBudget,group.exportMatches || group.matches);
+        }
         else {
           const maxWorkers=job.policy.finishPolicy==='finish'&&!windowAt(this.clock(),job.policy).open?1:job.policy.maxWorkers;
           part=await runner({...input,referenceProfiles:refs},{...options,signal:controller.signal,priority:'background',maxWorkers,minParallelComparisons:0,

@@ -1,6 +1,7 @@
 const { equalSets, isAlleleSubset, setIntersection } = require("../../utils/alleleComparison");
 const { informativeAlleles } = require("../../utils/alleleTokens");
 const { prepareLocusData } = require('../../utils/exactLocusComparison');
+const { createCachedLocusParser } = require('./locusValueCache');
 const DUPLICATE_IGNORED_FIELDS = new Set(['sample_name', 'id', 'gender', 'internal_number', 'created_at', 'year', 'import_number']);
 /**
  * DNA Duplicate Detection Service v5.0
@@ -16,7 +17,7 @@ const utils = {
   // Парсинг строки "14, 15.2" -> Set(["14", "15.2"])
   parseAlleles: value => {
     const locus = prepareLocusData(value);
-    return new Set(locus.exactComparable ? locus.parts : []);
+    return locus.exactComparable ? locus.partsSet : new Set();
   },
 
   eqSet: equalSets,
@@ -371,25 +372,44 @@ const isDuplicateOptimized = (result, thresholds = {}) => {
 // Кэш живёт только в пределах одного поиска/worker. Разбор аллелей — O(N·L),
 // вместо повторного разбора при каждом из O(N²·L) сравнений.
 function createDuplicateSimilarityComparator(options = {}) {
-  const profiles = new WeakMap();
+  const candidates = new WeakMap();
+  const parse = createCachedLocusParser(utils.parseAlleles);
   const schemas = new Map();
   const unions = new Map();
   const ignoredSet = new Set(options.ignoredLoci || []);
+  let nextSchemaId = 0;
+  let currentReference, referenceData;
   function prepare(profile) {
-    if (profiles.has(profile)) return profiles.get(profile);
-    const keys = Object.keys(profile);
-    const schema = JSON.stringify(keys);
-    if (!schemas.has(schema)) schemas.set(schema, { id: schemas.size, keys });
-    const sets = Object.fromEntries(keys.map(locus => [locus, utils.parseAlleles(profile[locus])]));
-    const prepared = { schema: schemas.get(schema).id, keys, sets };
-    profiles.set(profile, prepared);
-    return prepared;
+    const keys = Object.keys(profile).filter(locus => !DUPLICATE_IGNORED_FIELDS.has(locus) && !ignoredSet.has(locus));
+    const signature = JSON.stringify(keys);
+    let schema = schemas.get(signature);
+    if (!schema) {
+      // Даже за пределами кэша разные наборы не должны разделять ключ объединения.
+      schema = { id: nextSchemaId++, keys };
+      if (schemas.size < 256) schemas.set(signature, schema);
+    }
+    // V5 сравнивает только массивы. Остальные ключи по-прежнему участвуют
+    // в расчёте числа оставшихся локусов для раннего выхода.
+    const sets = Object.fromEntries(schema.keys.map(locus => {
+      const raw = profile[locus];
+      return [locus, Array.isArray(raw) ? parse(raw) : null];
+    }));
+    return { schema: schema.id, keys: schema.keys, sets };
   }
   return (profileA, profileB) => {
-    const a = prepare(profileA), b = prepare(profileB);
+    // Кандидаты используются повторно, а эталоны обходятся последовательно.
+    if (!referenceData || currentReference !== profileA) {
+      referenceData = candidates.get(profileA) || prepare(profileA);
+      currentReference = profileA;
+    }
+    const a = referenceData;
+    let b = candidates.get(profileB);
+    if (!b) {
+      b = profileA === profileB ? a : prepare(profileB);
+      candidates.set(profileB, b);
+    }
     const unionKey = `${a.schema}:${b.schema}`;
-    const allLoci = unions.get(unionKey) || [...new Set([...a.keys, ...b.keys])]
-      .filter(locus => !DUPLICATE_IGNORED_FIELDS.has(locus) && !ignoredSet.has(locus));
+    const allLoci = unions.get(unionKey) || [...new Set([...a.keys, ...b.keys])];
     if (unions.size < 256) unions.set(unionKey, allLoci);
     const prepared = { a: a.sets, b: b.sets, ignoredSet, allLoci };
     const fast = calculateDuplicateSimilarityOptimized(profileA, profileB, { ...options, prepared, includeDetails: false });

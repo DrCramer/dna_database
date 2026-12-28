@@ -66,6 +66,23 @@ test('Workspace list: 3000 profiles with search history retain proof freshness, 
   const sparseLegacy = await service.list(user);
   const sparseTable = await service.list(user, { table: true });
   assert.deepEqual(sparseTable.profiles, sparseLegacy.profiles.map(({ provenance, ...row }) => ({ ...row, sourceFilename: provenance.sourceFilename })));
+  // A process exit can leave a manual search without a terminal state.
+  // The list must not continue to promise active work or reuse the older proof.
+  await pool.query("UPDATE workspace_search_runs SET started_at=started_at-interval '1 hour' WHERE workspace_id=$1", [w.id]);
+  const [interrupted, active] = first.data.profiles;
+  const oldRun = await run('running', 'manual', 610, [interrupted]);
+  const activeRun = await run('running', 'manual', 30, [active]);
+  await pool.query("UPDATE workspace_search_runs SET completed_at=NULL WHERE id=ANY($1::uuid[])", [[oldRun, activeRun]]);
+  await pool.query("UPDATE workspace_search_profiles SET state='PENDING',stages='{}' WHERE search_run_id=ANY($1::uuid[])", [[oldRun, activeRun]]);
+  for (const options of [{}, { table: true }, { table: true, firstPage: true }]) {
+    const now = await service.list(user, options);
+    const pending = now.profiles.find(p => p.id === interrupted.id);
+    assert.equal(pending.searchState, 'SEARCH_UNCONFIRMED');
+    assert.equal(pending.searchRunId, oldRun);
+    assert.equal(pending.readyForMasterApproval, false);
+    assert.equal(now.profiles.find(p => p.id === active.id).searchState, 'CHECKING');
+  }
+  assert.equal((await pool.query('SELECT state FROM workspace_search_runs WHERE id=$1', [oldRun])).rows[0].state, 'running');
   await assert.rejects(service.list({ ...user, is_active: false }), e => e.status === 403);
   await assert.rejects(service.list({ ...user, is_active: false }, { table: true, firstPage: true }), e => e.status === 403);
   const other = (await pool.query("INSERT INTO users(username,password_hash,role,organization_id) VALUES($1,'synthetic','user_analyst',$2) RETURNING id,organization_id,role,is_active", ['SYN-other-' + randomUUID(), org])).rows[0];

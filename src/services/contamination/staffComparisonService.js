@@ -1,8 +1,9 @@
 const StaffContaminationAnalyzer = require('./staffContaminationAnalyzer');
+const { accountSearchResult } = require('../infrastructure/memoryBudget');
 const { getAnalysisLoci, profileLoci } = require('../../utils/analysisLoci');
 
 // Pure, scoped snapshot calculation. Workers never select profiles from the DB.
-async function compareStaffProfiles({ referenceProfiles, staffProfiles, options = {}, excludedStaffIds = [], staffRange }, { signal, onProgress } = {}) {
+async function compareStaffProfiles({ referenceProfiles, staffProfiles, options = {}, excludedStaffIds = [], staffRange, resultBudget }, { signal, onProgress } = {}) {
   const analyzer = new StaffContaminationAnalyzer(null, { cacheAlleles: true, quiet: true, optimizeComparisons: true });
   const exclusions = new Map(excludedStaffIds);
   const staffById = new Map(staffProfiles.map(profile => [profile.id, profile]));
@@ -28,6 +29,7 @@ async function compareStaffProfiles({ referenceProfiles, staffProfiles, options 
     }
     const context = { allLoci };
     const matches = await analyzer.detectStaffContamination(profile, selected, options, context);
+    if (matches.length) accountSearchResult(resultBudget, matches);
     comparisons += selected.length;
     results.push({ profileId: profile.id, matches: matches.map(match => ({
       ...match,

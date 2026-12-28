@@ -43,3 +43,35 @@ test('Client disconnect aborts the calculation; streamed errors expose a safe me
   assert.equal(frames.at(-1).type,'error');assert.equal(frames.at(-1).status,500);
   assert(!JSON.stringify(frames).includes('private-diagnostic'));assert(!frames.some(f=>f.type==='result'));
 });
+
+test('При обрыве во время сохранения новый протокол позволяет завершить транзакцию', async t => {
+  let finish, saved;
+  const completed = new Promise(resolve => { saved = resolve; });
+  const url = await server(t, { async fullSearch(_user, _ids, _params, signal, progress, execution) {
+    execution.created('SYN-run');
+    progress({ stage: 'saving', status: 'running' });
+    await new Promise(resolve => { finish = resolve; });
+    saved(!signal.aborted);
+    return { id: 'SYN-run' };
+  } });
+  const controller = new AbortController();
+  const response = await fetch(url, { ...request, signal: controller.signal,
+    headers: { ...request.headers, 'X-Workspace-Search-View': 'matches-v1' } });
+  await response.body.getReader().read();
+  controller.abort();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  finish();
+  assert.equal(await completed, true);
+});
+
+test('Нехватка памяти потока сообщает причину без внутренних диагностических данных', async t => {
+  const url = await server(t, { async fullSearch() {
+    throw Object.assign(Error('SYN-sensitive'), { code: 'ERR_WORKER_OUT_OF_MEMORY' });
+  } });
+  const stream = await (await fetch(url, request)).text();
+  const error = JSON.parse(stream);
+  assert.equal(error.status, 503);
+  assert.equal(error.code, 'SEARCH_MEMORY_PRESSURE');
+  assert.match(error.message, /памяти/);
+  assert.doesNotMatch(stream, /SYN-sensitive/);
+});

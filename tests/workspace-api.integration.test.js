@@ -60,11 +60,12 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
       token
     };
   }
-  async function call(path, who = 'admin', body, method = body ? 'POST' : 'GET') {
+  async function call(path, who = 'admin', body, method = body ? 'POST' : 'GET', headers = {}) {
     const multipart = body instanceof FormData;
     return fetch(base + path, {
       method,
       headers: {
+        ...headers,
         Authorization: `Bearer ${users[who].token}`,
         ...(!multipart ? {
           'Content-Type': 'application/json'
@@ -93,6 +94,7 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     return f;
   }
   let profile, draft;
+  const compact = { 'X-Workspace-Draft-View': 'compact-v1' };
   await t.test('Вход без отдела, старое право загрузки в задачу достаточно; viewer не загружает', async () => {
     assert.equal((await fetch(base + '/api/workspace')).status, 401);
     assert.equal((await call('/api/workspace/config')).status, 200);
@@ -100,12 +102,69 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     const r = await call('/api/workspace/import-drafts', 'user_analyst', form());
     assert.equal(r.status, 200, await r.clone().text());
     draft = await r.json();
+    assert.ok(draft.rows[0].provenance.checksum);
     const commit = await call('/api/workspace/import-drafts/' + draft.id + '/commit', 'user_analyst', {
       revision: 1,
       idempotencyKey: randomUUID()
     });
     assert.equal(commit.status, 200, await commit.clone().text());
     profile = (await commit.json()).ids[0];
+  });
+  await t.test('Компактный черновик сохраняет адреса ошибок, возвращает правки сервера и не меняет полный формат', async () => {
+    const XLSX = require('xlsx'), book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+      ['Объект', 'Год', 'Тип экспертизы', 'Ростовский номер', 'ФИО', 'TH01'],
+      ['SYN-CHS', 2026, 'ЧС', '00023', '', '9.12'],
+      ['00123-G', 2026, 'Сотрудник', '', 'Тестов Т. Т.', '7,9.3']
+    ]), 'Профили');
+    const payload = new FormData(), who = 'user_analyst';
+    payload.append('files', new Blob([XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })]), 'SYN-compact.xlsx');
+    const response = await call('/api/workspace/import-drafts', who, payload, 'POST', compact);
+    assert.equal(response.status, 200);
+    const created = await response.json();
+    const [first, staff] = created.rows;
+    const path = '/api/workspace/import-drafts/' + created.id;
+    assert.equal(first.assignedNumber, '00023');
+    assert.equal(first.sourceIssues[0].cell, 'F2');
+    assert.equal(first.sourceIssues[0].rawValue, '9.12');
+    assert.deepEqual(first.sourceLocation, { sheet: 'Профили', row: 2 });
+    assert.deepEqual(first.provenance, { classification: { included: true } });
+    assert.equal(staff.fullName, 'Тестов Т. Т.');
+    assert.equal((await call(path, 'foreign', undefined, 'GET', compact)).status, 404);
+    const reloaded = await (await call(path, who, undefined, 'GET', compact)).json();
+    assert.deepEqual(reloaded.rows, created.rows);
+    assert.equal(reloaded.committedAt, null);
+    const original = await (await call(path, who)).json();
+    assert.ok(original.rows[0].provenance.legacyColumns);
+    assert.deepEqual(await (await call(path, who, undefined, 'GET', { 'X-Workspace-Draft-View': 'unknown' })).json(), original);
+
+    const changes = {
+      revision: created.revision,
+      rows: [{ draftRowId: first.draftRowId, strData: { TH01: ['7', '9.3'], AMEL: ['FX'] } }]
+    };
+    const saved = await call(path + '/rows', who, changes, 'PATCH', compact);
+    assert.equal(saved.status, 200);
+    const changed = await saved.json();
+    assert.deepEqual(changed, {
+      id: created.id, revision: created.revision + 1,
+      changedRows: [{ ...first, strData: { TH01: ['7', '9.3'], AMEL: ['X'] }, sourceIssues: [] }]
+    });
+    assert.equal((await call(path + '/rows', who, changes, 'PATCH', compact)).status, 409);
+    const check = () => call(path + '/validate', who, { revision: changed.revision }).then(r => r.json());
+    const validation = await check();
+    assert.equal(validation.valid, true);
+    assert.deepEqual(await check(), validation);
+
+    const full = await (await call(path + '/rows', who, {
+      revision: changed.revision, rows: [{ draftRowId: staff.draftRowId, objectNumber: '00056-G' }]
+    }, 'PATCH')).json();
+    assert.equal(full.rows.length, 2);
+    assert.equal(full.rows[1].registrationNumber, '00056-G');
+    assert.deepEqual(full.rows[0].provenance.legacyColumns, original.rows[0].provenance.legacyColumns);
+    assert.deepEqual(full.rows[0].provenance.alleleOrigins, original.rows[0].provenance.alleleOrigins);
+    assert.deepEqual(full.rows[0].provenance.manualGenotypes.TH01.value, ['7', '9.3']);
+    assert.deepEqual((await (await call(path, who, undefined, 'GET', compact)).json()).rows[0], changed.changedRows[0]);
+    assert.equal((await call(path, who, undefined, 'DELETE')).status, 200);
   });
   await t.test('Импорт возвращает номера всех совпавших объектов личного массива и сохраняет черновик', async () => {
     const who = 'import_duplicate_owner';
@@ -128,6 +187,9 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     assert.equal(duplicate.status, 409);
     const { code, details } = await duplicate.json();
     assert.equal(code, 'WORKSPACE_IMPORT_DUPLICATES');
+    const repeated = await commit(incoming);
+    assert.equal(repeated.status, 409);
+    assert.equal((await repeated.json()).code, code);
     const expected = new Map(incoming.rows.filter(row => row.year === 2026 && row.expertiseType === 'ug' && row.objectNumber !== 'SYN-NEW')
       .map(row => [row.draftRowId, row.objectNumber.toUpperCase()]));
     assert.equal(details.length, 2);
@@ -142,11 +204,20 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     const exported = await call(path(incoming) + '/export', who, { revision: incoming.revision });
     assert.equal(exported.status, 200, await exported.clone().text());
     await exported.arrayBuffer();
+    const { collectWorkspaceImportIssues, deselectExistingObjects } = require('../src/utils/workspaceImportIssues');
+    const { changedDraftRows } = require('../src/utils/workspaceProfileChanges');
+    const { existingRowIds } = collectWorkspaceImportIssues(incoming.rows, { errors: details });
+    const selection = deselectExistingObjects(incoming.rows, existingRowIds);
     const patched = await call(path(incoming) + '/rows', who, {
-      revision: incoming.revision, rows: details.map(({ draftRowId }) => ({ draftRowId, included: false }))
-    }, 'PATCH');
+      revision: incoming.revision, rows: changedDraftRows(selection, incoming.rows)
+    }, 'PATCH', compact);
     assert.equal(patched.status, 200, await patched.clone().text());
-    const saved = await commit(await patched.json());
+    const updated = await patched.json();
+    assert.deepEqual(new Set(updated.changedRows.map(row => row.draftRowId)), existingRowIds);
+    assert.ok(updated.changedRows.every(row => !row.included));
+    const valid = await call(path(incoming) + '/validate', who, { revision: updated.revision });
+    assert.equal((await valid.json()).selected, 3);
+    const saved = await commit(updated);
     assert.equal(saved.status, 200, await saved.clone().text());
     assert.equal((await saved.json()).ids.length, 3);
   });
@@ -212,6 +283,55 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     assert(!denied.some(f=>f.type==='result'));
     const legacy=await call('/api/workspace/full-search','user_analyst',body);
     assert.equal(legacy.status,200);assert((await legacy.json()).internal);
+  });
+  await t.test('Поток передаёт только ход поиска и ID запуска, сохранённый результат доступен только владельцу', async () => {
+    const headers = { 'X-Workspace-Search-View': 'matches-v1' };
+    const response = await call('/api/workspace/full-search/stream', 'user_analyst', { ids: [profile] }, 'POST', headers);
+    assert.equal(response.status, 200);
+    const frames = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+    const runs = frames.filter(frame => frame.type === 'run');
+    assert.equal(runs.length, 1);
+    const { id } = runs[0];
+    assert.match(id, /^[\da-f-]{36}$/i);
+    assert.deepEqual(runs[0], { type: 'run', id });
+    assert.deepEqual(frames.at(-1), { type: 'ready', id });
+    assert.equal(frames.filter(frame => frame.type === 'ready').length, 1);
+    const stages = frames.filter(frame => frame.type === 'progress').map(frame => frame.progress.stage);
+    assert.deepEqual([...new Set(stages)], ['preparing', 'internal', 'colleagues', 'master', 'staff', 'saving', 'complete']);
+    assert(frames.indexOf(runs[0]) < frames.findIndex(frame => frame.progress?.stage === 'internal'));
+    assert(frames.every(frame => ['progress', 'heartbeat', 'run', 'ready'].includes(frame.type)));
+    const wire = JSON.stringify(frames);
+    assert(!wire.includes(profile));
+    assert.doesNotMatch(wire, /"result"|"profiles"|"str_data"|"matches"|"internal_number"|"exportMatches"/);
+
+    const path = '/api/workspace/searches/' + id, view = path + '?view=matches';
+    assert.equal((await fetch(base + view)).status, 401);
+    for (const who of ['admin', 'import_duplicate_owner', 'foreign']) assert.equal((await call(view, who)).status, 404);
+    const read = await call(view, 'user_analyst');
+    assert.equal(read.status, 200);
+    assert.match(read.headers.get('cache-control'), /no-store/);
+    const compactResult = await read.json();
+    assert.equal(compactResult.id, id);
+    assert.equal(compactResult.state, 'complete');
+    assert.deepEqual(compactResult.profiles, [{ state: 'CHECKED' }]);
+    assert.deepEqual(compactResult.staff, []);
+    const archive = await (await call(path, 'user_analyst')).json();
+    assert.equal(archive.profiles[0].profileId, profile);
+    assert.deepEqual(compactResult.parameters, archive.parameters);
+    assert.deepEqual(compactResult.referenceCounts, archive.referenceCounts);
+    assert.deepEqual(compactResult.colleagues, archive.colleagues);
+
+    // A changed algorithm must not silently turn an archived search into a live result.
+    await pool.query("UPDATE workspace_search_runs SET algorithm_version='SYN-outdated' WHERE id=$1", [id]);
+    assert.equal((await call(view, 'user_analyst')).status, 409);
+    const old = await call(path, 'user_analyst');
+    assert.equal(old.status, 200);
+    assert.equal((await old.json()).outdated, true);
+    const archiveView = await (await call(path + '?view=archive', 'user_analyst')).json();
+    assert.equal(archiveView.outdated, true);
+    assert.equal(archiveView.id, id);
+    assert.deepEqual(archiveView.profiles, compactResult.profiles);
+    assert.equal((await call(path + '?view=archive', 'foreign')).status, 404);
   });
   await t.test('Legacy upload и staff API не обходят pipeline; чужие личные профили не раскрываются', async () => {
     assert.equal((await call('/api/profiles/upload', 'admin', {})).status, 409);
@@ -361,6 +481,9 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     assert.equal((await call('/api/workspace/searches/' + empty.id + '/staff-contaminations-xlsx', 'user_analyst', {})).status, 400);
     await pool.query("UPDATE workspace_search_runs SET state='running' WHERE id=$1", [empty.id]);
     assert.equal((await call('/api/workspace/searches/' + empty.id + '/staff-contaminations-xlsx', 'user_analyst', {})).status, 409);
+    const pending = await call('/api/workspace/searches/' + empty.id + '?view=matches', 'user_analyst');
+    assert.equal(pending.status, 200);
+    assert.deepEqual(await pending.json(), { id: empty.id, state: 'running', errorCode: null });
     await pool.query("UPDATE workspace_search_runs SET state='complete' WHERE id=$1", [empty.id]);
     await service.configureSearch(actor, { staffOptions: {} });
   });
@@ -383,12 +506,17 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     const firstSearch = await service.fullSearch(actor, [reference], { minMatches: 15 });
     await pool.query("UPDATE workspace_search_runs SET completed_at='2026-01-01T22:30:00Z' WHERE id=$1", [firstSearch.id]);
     const [newMatch] = await importProfiles([3]);
+    assert.equal((await call('/api/workspace/searches/' + firstSearch.id + '?view=matches', 'user_analyst')).status, 409);
+    assert.equal((await call('/api/workspace/searches/' + firstSearch.id, 'user_analyst')).status, 200);
     const secondSearch = await service.fullSearch(actor, [reference], { minMatches: 15 });
     await pool.query("UPDATE workspace_search_runs SET completed_at='2026-01-03T10:00:00Z' WHERE id=$1", [secondSearch.id]);
 
     const endpoint = '/api/workspace/searches/' + secondSearch.id + '/duplicates-xlsx';
     const dto = await (await call('/api/workspace/searches/' + secondSearch.id, 'user_analyst')).json();
     const observed = dto.internal.results[0].matches;
+    const compactResult = await (await call('/api/workspace/searches/' + secondSearch.id + '?view=matches', 'user_analyst')).json();
+    assert.deepEqual(compactResult.internal.results[0].matches, dto.internal.results[0].exportMatches);
+    assert(!Object.hasOwn(compactResult.internal.results[0], 'exportMatches'));
     assert.deepEqual(observed.find(match => match.id === known).duplicateHistory, {
       status: 'known', firstFoundAt: '2026-01-01T22:30:00.000Z'
     });
@@ -730,5 +858,54 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     await pool.query("UPDATE users SET role='viewer' WHERE id=$1", [users.user_analyst.id]);
     assert.equal((await detail('user_analyst', ownId)).status, 200);
     assert.equal((await exportStaff('user_analyst', ownId)).status, 403);
+  });
+  await t.test('В компактном ответе все 101 совпадение доступны без повторения первых 100', async () => {
+    const { WorkspaceApprovalService } = require('../src/services/workspace/workspaceApprovalService');
+    const service = new WorkspaceApprovalService(pool), owner = users.foreign;
+    const file = createImportWorkbook({
+      profiles: Array.from({ length: 102 }, (_, i) => ({
+        objectNumber: 'SYN-WIRE-' + i, year: 2026, expertiseType: 'ug', strData: data
+      })),
+      loci: Object.keys(data), sourceFormat: 'DNA_IMPORT_V2'
+    });
+    const draft = await service.createDraft(owner, [{ originalname: 'SYN-wire.xlsx', buffer: file }]);
+    const { ids: [reference, ...expected] } = await service.commitDraft(owner, draft.id, draft.revision, randomUUID());
+    const run = await service.fullSearch(owner, [reference]);
+    const path = '/api/workspace/searches/' + run.id;
+    const archive = await (await call(path, 'foreign')).json();
+    const full = archive.internal.results[0];
+    assert.equal(full.matches.length, 100);
+    assert.equal(full.exportMatches.length, 101);
+    const view = await (await call(path + '?view=matches', 'foreign')).json();
+    const group = view.internal.results[0];
+    assert(!Object.hasOwn(group, 'exportMatches'));
+    assert.deepEqual(group.matches, full.exportMatches);
+    assert.deepEqual(new Set(group.matches.map(match => match.id)), new Set(expected));
+    const savedView = await (await call(path + '?view=archive', 'foreign')).json();
+    assert.deepEqual(savedView.internal, view.internal);
+
+    // Exercise the same failure path as a dense array, without exhausting the host.
+    const { runProfileSearch } = require('../src/services/profiles/searchWorkerExecutor');
+    let failedId;
+    await assert.rejects(service.fullSearch(owner, [reference], {}, undefined, undefined, {
+      created: id => { failedId = id; },
+      profiles: (stage, input, options) => {
+        assert.equal(stage, 'internal');
+        input.resultBudget[0] = 100;
+        return runProfileSearch(input, { ...options, minParallelComparisons: 0, maxWorkers: 2 });
+      }
+    }), { code: 'SEARCH_RESULT_TOO_LARGE', status: 422 });
+    const failed = await (await call('/api/workspace/searches/' + failedId + '?view=matches', 'foreign')).json();
+    assert.deepEqual(failed, { id: failedId, state: 'failed', errorCode: 'SEARCH_RESULT_TOO_LARGE' });
+    const { rows: [saved] } = await pool.query(`SELECT encrypted_result IS NULL AS empty,
+      NOT EXISTS(SELECT 1 FROM workspace_search_profiles WHERE search_run_id=$1 AND state='CHECKED') AS unchecked
+      FROM workspace_search_runs WHERE id=$1`, [failedId]);
+    assert.deepEqual(saved, { empty: true, unchecked: true });
+    assert.equal((await call(path + '?view=matches', 'foreign')).status, 200);
+    await pool.query(`UPDATE workspace_search_runs SET state='running',completed_at=NULL,error_code=NULL,
+      started_at=now()-interval '11 minutes' WHERE id=$1`, [failedId]);
+    const overdue = await call('/api/workspace/searches/' + failedId + '?view=matches', 'foreign');
+    assert.equal(overdue.status, 409);
+    assert.equal((await overdue.json()).code, 'SEARCH_UNCONFIRMED');
   });
 });
