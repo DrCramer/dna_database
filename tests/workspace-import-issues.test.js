@@ -42,6 +42,19 @@ test('Сводка группирует 100 ошибок по уникальны
   assert.equal(collectWorkspaceImportIssues([base],{errors:[{issues:[{code:'EMPTY_SELECTION',message:'Выберите строки.'}]}]}).globalIssues.length,1);
 });
 
+test('Совпадения с личным массивом входят в одну группу и сохраняют точный номер на каждой строке', () => {
+  const rows = [1, 2].map(n => ({ ...base, draftRowId: 'draft-' + n, objectNumber: 'syn-' + n }));
+  const errors = rows.map(row => ({ draftRowId: row.draftRowId, issues: [{
+    code: 'OBJECT_ALREADY_IN_WORKSPACE', existingObjectNumber: row.objectNumber.toUpperCase(),
+    message: `В «Моих генотипах» уже есть объект «${row.objectNumber.toUpperCase()}» (ЧС, 2026).`
+  }] }));
+  const report = collectWorkspaceImportIssues(rows, { valid: false, errors });
+  assert.equal(report.groups.length, 1);
+  assert.deepEqual([...report.groups[0].rowIds], ['draft-1', 'draft-2']);
+  assert.deepEqual(report.groups[0].examples.map(example => example.objectNumber), ['SYN-1', 'SYN-2']);
+  assert.match(report.byRow.get('draft-2')[0].message, /«SYN-2» \(ЧС, 2026\)/);
+});
+
 test('Excel сохраняет локус, исходное значение и точный адрес даже при смещённой таблице', () => {
   const book = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([]);

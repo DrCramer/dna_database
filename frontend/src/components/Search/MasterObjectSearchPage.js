@@ -1,9 +1,15 @@
 import { formatDateRu } from '../../../../src/utils/dateFormatter';
+import { WORKSPACE_WRITE_ROLES } from '../../../../src/utils/objectTypes';
 import React, { useEffect, useState } from 'react';
 import { useProfileFieldLabel } from '../../hooks/useProfileFieldLabel';
+import { useAuth } from '../../contexts/AuthContext';
 import PageHeader from '../Layout/PageHeader';
 import UiIcon from '../Common/UiIcon';
 import MasterObjectPanelExport from './MasterObjectPanelExport';
+
+const isStaff = object => object?.expertiseType === 'staff';
+const objectName = object => (isStaff(object) ? object.fullName : object.sample_name) || 'Без названия';
+const staffSource = object => object.source === 'staff' ? 'Эталон сотрудника' : 'Сотрудник · личный массив';
 
 const formatDateTime = value => formatDateRu(value) || '—';
 
@@ -72,7 +78,10 @@ const renderStrData = (strData) => {
 
 const MasterObjectSearchPage = () => {
   const fieldLabel = useProfileFieldLabel();
-  const queryHint = `Введите название объекта, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')} или фрагмент комментария.`;
+  const { workspaceMode, user } = useAuth();
+  const queryHint = workspaceMode
+    ? 'Введите номер объекта, ФИО или регистрационный номер сотрудника.'
+    : `Введите название объекта, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')} или фрагмент комментария.`;
   const [query, setQuery] = useState('');
   const [submittedQuery, setSubmittedQuery] = useState('');
   const [results, setResults] = useState([]);
@@ -93,7 +102,7 @@ const MasterObjectSearchPage = () => {
       setDetailsLoading(true);
       setError('');
       const token = localStorage.getItem('token');
-      const response = await fetch(`/api/profiles/master-objects/${objectId}`, {
+      const response = await fetch(`/api/profiles/master-objects/${objectId}${workspaceMode ? '?includeStaff=true' : ''}`, {
         signal,
         headers: {
           Authorization: `Bearer ${token}`
@@ -133,7 +142,9 @@ const MasterObjectSearchPage = () => {
       setError('');
       setSubmittedQuery(trimmedQuery);
       const token = localStorage.getItem('token');
-      const response = await fetch(`/api/profiles/master-objects/search?q=${encodeURIComponent(trimmedQuery)}`, {
+      const params = new URLSearchParams({ q: trimmedQuery });
+      if (workspaceMode) params.set('includeStaff', 'true');
+      const response = await fetch(`/api/profiles/master-objects/search?${params}`, {
         headers: {
           Authorization: `Bearer ${token}`
         }
@@ -167,23 +178,23 @@ const MasterObjectSearchPage = () => {
     const controller = new AbortController();
     loadObjectDetails(selectedObjectId, controller.signal);
     return () => controller.abort();
-  }, [selectedObjectId]);
+  }, [selectedObjectId, workspaceMode]);
 
   return (
     <div className="master-object-search-page">
-      <PageHeader title="Поиск объектов мастер-массива"
+      <PageHeader title={workspaceMode ? 'Поиск объектов и сотрудников' : 'Поиск объектов мастер-массива'}
         description={queryHint} />
       <form className="master-object-search-form" role="search" onSubmit={handleSearch}>
         <input
           type="search"
-          aria-label="Поиск объектов"
+          aria-label={workspaceMode ? 'Поиск объектов и сотрудников' : 'Поиск объектов'}
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={`Например: объект, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')}, комментарий...`}
+          placeholder={workspaceMode ? 'Номер объекта, ФИО или рег. номер' : `Например: объект, ${fieldLabel('internal_number', 'внутренний номер')}, ${fieldLabel('import_number', 'привоз')}, комментарий...`}
           className="master-object-search-input form-input"
         />
         <button type="submit" className="master-object-search-button btn btn-primary" disabled={loading}>
-          <UiIcon name="search" />{loading ? 'Поиск…' : 'Найти объект'}
+          <UiIcon name="search" />{loading ? 'Поиск…' : workspaceMode ? 'Найти' : 'Найти объект'}
         </button>
       </form>
 
@@ -213,12 +224,12 @@ const MasterObjectSearchPage = () => {
                 onClick={() => setSelectedObjectId(item.id)}
               >
                 <div className="master-object-search-result-top">
-                  <strong>{item.sample_name || 'Без названия'}</strong>
-                  <span>{item.department_name || 'Без отдела'}</span>
+                  <strong>{objectName(item)}</strong>
+                  <span>{isStaff(item) ? staffSource(item) : item.department_name || 'Без отдела'}</span>
                 </div>
                 <div className="master-object-search-result-meta">
-                  <span>{fieldLabel('internal_number', 'Внутренний номер')}: {item.internal_number || 'Нет данных'}</span>
-                  <span>{fieldLabel('import_number', 'Привоз')}: {item.import_number || 'Нет данных'}</span>
+                  <span>{isStaff(item) ? 'Рег. номер' : fieldLabel('internal_number', 'Внутренний номер')}: {item.internal_number || 'Нет данных'}</span>
+                  {!isStaff(item) && <span>{fieldLabel('import_number', 'Привоз')}: {item.import_number || 'Нет данных'}</span>}
                   {item.panelName && <span>Панель: {item.panelName}</span>}
                   <span>Год: {item.year || 'Нет данных'}</span>
                   <span>Изменён: {formatDateTime(item.updated_at)}</span>
@@ -240,20 +251,21 @@ const MasterObjectSearchPage = () => {
             <div className="master-object-card">
               <div className="master-object-card-header">
                 <div>
-                  <h2>{selectedObject.sample_name || 'Без названия'}</h2>
-                  <p>
+                  <h2>{objectName(selectedObject)}</h2>
+                  {isStaff(selectedObject) ? <p>{staffSource(selectedObject)}</p> : <p>
                     {selectedObject.master_array_name || 'Мастер-массив не указан'}
                     {' · '}
                     {selectedObject.department_name || 'Отдел не указан'}
-                  </p>
+                  </p>}
                 </div>
                 <div className="master-object-card-badge" data-active={!!selectedObject.is_active}>
                   {selectedObject.is_active ? 'Активен' : 'Неактивен'}
                 </div>
               </div>
 
-              {selectedObject.id === selectedObjectId && <MasterObjectPanelExport
-                key={selectedObject.id} objectId={selectedObject.id} />}
+              {selectedObject.id === selectedObjectId &&
+                (selectedObject.source !== 'staff_workspace' || WORKSPACE_WRITE_ROLES.includes(user?.role)) &&
+                <MasterObjectPanelExport key={selectedObject.id} objectId={selectedObject.id} includeStaff={workspaceMode} />}
 
               <div className="master-object-card-block">
                 <h3>STR и связанные данные</h3>
@@ -262,13 +274,13 @@ const MasterObjectSearchPage = () => {
 
               <div className="master-object-card-grid">
                 <div className="master-object-card-field">
-                  <span>{fieldLabel('internal_number', 'Внутренний номер')}</span>
+                  <span>{isStaff(selectedObject) ? 'Регистрационный номер' : fieldLabel('internal_number', 'Внутренний номер')}</span>
                   <strong>{selectedObject.internal_number || 'Нет данных'}</strong>
                 </div>
-                <div className="master-object-card-field">
+                {!isStaff(selectedObject) && <div className="master-object-card-field">
                   <span>{fieldLabel('import_number', 'Привоз')}</span>
                   <strong>{selectedObject.import_number || 'Нет данных'}</strong>
-                </div>
+                </div>}
                 <div className="master-object-card-field">
                   <span>Год</span>
                   <strong>{selectedObject.year || 'Нет данных'}</strong>
@@ -277,13 +289,10 @@ const MasterObjectSearchPage = () => {
                   <span>Создан</span>
                   <strong>{formatDateTime(selectedObject.created_at)}</strong>
                 </div>
+                {!isStaff(selectedObject) && <>
                 <div className="master-object-card-field">
                   <span>Создал</span>
                   <strong>{selectedObject.created_by_username || 'Нет данных'}</strong>
-                </div>
-                <div className="master-object-card-field">
-                  <span>Последнее изменение</span>
-                  <strong>{formatDateTime(selectedObject.updated_at)}</strong>
                 </div>
                 <div className="master-object-card-field">
                   <span>Кем изменён</span>
@@ -297,15 +306,20 @@ const MasterObjectSearchPage = () => {
                   <span>Комментарий обновлён</span>
                   <strong>{formatDateTime(selectedObject.comment_updated_at)}</strong>
                 </div>
+                </>}
+                <div className="master-object-card-field">
+                  <span>Последнее изменение</span>
+                  <strong>{formatDateTime(selectedObject.updated_at)}</strong>
+                </div>
               </div>
 
               <div className="master-object-card-block">
                 <h3>Комментарий</h3>
                 <p>{selectedObject.comment || 'Комментарий отсутствует.'}</p>
-                <small>Автор/обновил: {selectedObject.comment_updated_by || 'Нет данных'}</small>
+                {!isStaff(selectedObject) && <small>Автор/обновил: {selectedObject.comment_updated_by || 'Нет данных'}</small>}
               </div>
 
-              <div className="master-object-card-block">
+              {!isStaff(selectedObject) && <div className="master-object-card-block">
                 <h3>История по объекту</h3>
                 {selectedObject.timeline && selectedObject.timeline.length > 0 ? (
                   <div className="master-object-timeline">
@@ -320,12 +334,12 @@ const MasterObjectSearchPage = () => {
                 ) : (
                   <p>История изменений пока отсутствует.</p>
                 )}
-              </div>
+              </div>}
 
-              <details className="master-object-card-block">
+              {!isStaff(selectedObject) && <details className="master-object-card-block">
                 <summary>Метаданные объекта</summary>
                 <pre>{renderValue(selectedObject.metadata)}</pre>
-              </details>
+              </details>}
             </div>
           )}
         </section>

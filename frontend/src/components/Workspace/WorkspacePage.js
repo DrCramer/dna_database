@@ -195,7 +195,8 @@ export default function WorkspacePage({
     });
     if (!response.ok) {
       const failure = await response.json();
-      const more = Array.isArray(failure.details) ? failure.details.flatMap(i => i.issues || [i]).map(i => i.message).filter(Boolean).join('\n') : '';
+      const more = failure.code !== 'WORKSPACE_IMPORT_DUPLICATES' && Array.isArray(failure.details)
+        ? failure.details.flatMap(i => i.issues || [i]).map(i => i.message).filter(Boolean).join('\n') : '';
       throw Object.assign(Error([failure.message, more].filter(Boolean).join('\n')), {
         status: response.status,
         code: failure.code,
@@ -735,6 +736,11 @@ export default function WorkspacePage({
       }
     } catch (e) {
       if (controller && searchController.current !== controller) return;
+      if (isImport && e.code === 'WORKSPACE_IMPORT_DUPLICATES') {
+        setValidation({ valid: false, errors: e.details });
+        setError('Загрузка остановлена. Номера совпавших объектов указаны в блоке «Что мешает загрузке».');
+        return;
+      }
       if (controller?.signal.aborted) setNotice('Поиск отменён. Неполный результат не используется.');
       else setError(e.message);
     } finally {
@@ -924,7 +930,7 @@ export default function WorkspacePage({
                       e.target.checked ? next.add(row.id) : next.delete(row.id);
                       return next;
                     })} /></td>
-                <td className="workspace-object-column">{editable ? <input aria-label="Номер объекта" aria-invalid={issues.some(issue => ['OBJECT_NUMBER', 'REGISTRATION', 'REGISTRATION_CONFLICT'].includes(issue.code))} className="form-input" value={row.objectNumber} placeholder={row.expertiseType === 'staff' ? 'Необязательно' : ''} disabled={busy || !canEdit} onChange={e => change(row, 'objectNumber', e.target.value)} /> : <button className="workspace-object-link" title={[row.objectNumber || row.fullName, objectNumber(row)].filter(Boolean).join(' · ')} disabled={previewOnly} onClick={() => editGenotype(row)}>{row.objectNumber || 'Без номера'}</button>}{editable && <small title={objectNumber(row)}>{objectNumber(row)}</small>}</td>
+                <td className="workspace-object-column">{editable ? <input aria-label="Номер объекта" aria-invalid={issues.some(issue => ['OBJECT_NUMBER', 'REGISTRATION', 'REGISTRATION_CONFLICT', 'OBJECT_ALREADY_IN_WORKSPACE'].includes(issue.code))} className="form-input" value={row.objectNumber} placeholder={row.expertiseType === 'staff' ? 'Необязательно' : ''} disabled={busy || !canEdit} onChange={e => change(row, 'objectNumber', e.target.value)} /> : <button className="workspace-object-link" title={[row.objectNumber || row.fullName, objectNumber(row)].filter(Boolean).join(' · ')} disabled={previewOnly} onClick={() => editGenotype(row)}>{row.objectNumber || 'Без номера'}</button>}{editable && <small title={objectNumber(row)}>{objectNumber(row)}</small>}</td>
                 {showAssignedNumber && <td className="workspace-assigned-column" data-invalid={issues.some(issue => String(issue.code || '').startsWith('ASSIGNED_NUMBER'))}><span title={row.expertiseType === 'chs' || !row.expertiseType ? row.assignedNumber || 'Загрузите Excel с присвоенным номером' : ''}>{row.expertiseType === 'chs' || !row.expertiseType ? row.assignedNumber || '—' : '—'}</span></td>}
                 <td className="workspace-year-column">{editable ? <input aria-label="Год объекта" aria-invalid={issues.some(issue => issue.code === 'YEAR')} className="form-input" type="number" min="1900" max="2100" value={row.year ?? ''} disabled={busy || !canEdit} onChange={e => change(row, 'year', e.target.value === '' ? null : Number(e.target.value))} /> : row.year || '—'}</td>
                 <td className="workspace-type-column">{editable ? <select aria-label="Тип объекта" aria-invalid={issues.some(issue => issue.code === 'TYPE')} className="form-select" value={row.expertiseType || ''} disabled={busy || !canEdit} onChange={e => change(row, 'expertiseType', e.target.value || null)}><option value="">Выберите тип</option>{Object.entries(types).map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select> : <span className="workspace-type" data-type={row.expertiseType}>{types[row.expertiseType] || 'Не указан'}</span>}</td>

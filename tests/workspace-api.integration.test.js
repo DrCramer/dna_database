@@ -48,9 +48,10 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
   const org = (await pool.query('INSERT INTO organizations(name) VALUES($1) RETURNING id', ['SYN-api-' + randomUUID()])).rows[0].id,
     foreignOrg = (await pool.query('INSERT INTO organizations(name) VALUES($1) RETURNING id', ['SYN-foreign-' + randomUUID()])).rows[0].id;
   const users = {};
-  for (const role of ['admin', 'department_head', 'user_analyst', 'viewer', 'foreign']) {
+  for (const role of ['admin', 'department_head', 'user_analyst', 'viewer', 'foreign', 'import_duplicate_owner']) {
     const id = randomUUID();
-    await pool.query("INSERT INTO users(id,username,password_hash,role,organization_id,can_upload_with_task,can_upload_without_task) VALUES($1,$2,'synthetic',$3,$4,true,false)", [id, 'SYN-' + id, role === 'foreign' ? 'admin' : role, role === 'foreign' ? foreignOrg : org]);
+    const userRole = role === 'foreign' ? 'admin' : role === 'import_duplicate_owner' ? 'user_analyst' : role;
+    await pool.query("INSERT INTO users(id,username,password_hash,role,organization_id,can_upload_with_task,can_upload_without_task) VALUES($1,$2,'synthetic',$3,$4,true,false)", [id, 'SYN-' + id, userRole, role === 'foreign' ? foreignOrg : org]);
     const user = await User.findById(id),
       token = auth.generateToken(user);
     await auth.createSession(id, token, '127.0.0.1', 'workspace-synthetic-api');
@@ -105,6 +106,49 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     });
     assert.equal(commit.status, 200, await commit.clone().text());
     profile = (await commit.json()).ids[0];
+  });
+  await t.test('Импорт возвращает номера всех совпавших объектов личного массива и сохраняет черновик', async () => {
+    const who = 'import_duplicate_owner';
+    const entry = (objectNumber, year = 2026, expertiseType = 'ug') => ({ objectNumber, year, expertiseType, comment: '', strData: data });
+    async function upload(profiles) {
+      const payload = new FormData();
+      payload.append('files', new Blob([createImportWorkbook({ profiles, loci: Object.keys(data), sourceFormat: 'DNA_IMPORT_V2' })]), 'SYN-duplicates.xlsx');
+      const response = await call('/api/workspace/import-drafts', who, payload);
+      assert.equal(response.status, 200, await response.clone().text());
+      return response.json();
+    }
+    const path = draft => '/api/workspace/import-drafts/' + draft.id;
+    const commit = draft => call(path(draft) + '/commit', who, { revision: draft.revision, idempotencyKey: randomUUID() });
+    // SYN-1 already exists for a colleague in this organization.
+    const seeded = await commit(await upload([entry('SYN-1'), entry('SYN-DUP-2')]));
+    assert.equal(seeded.status, 200, await seeded.clone().text());
+
+    const incoming = await upload([entry('SYN-NEW'), entry('syn-1'), entry('SYN-DUP-2'), entry('SYN-1', 2025), entry('SYN-1', 2026, 'gr')]);
+    const duplicate = await commit(incoming);
+    assert.equal(duplicate.status, 409);
+    const { code, details } = await duplicate.json();
+    assert.equal(code, 'WORKSPACE_IMPORT_DUPLICATES');
+    const expected = new Map(incoming.rows.filter(row => row.year === 2026 && row.expertiseType === 'ug' && row.objectNumber !== 'SYN-NEW')
+      .map(row => [row.draftRowId, row.objectNumber.toUpperCase()]));
+    assert.equal(details.length, 2);
+    for (const { draftRowId, issues: [issue] } of details) {
+      assert.equal(issue.code, 'OBJECT_ALREADY_IN_WORKSPACE');
+      assert.equal(issue.existingObjectNumber, expected.get(draftRowId));
+      assert(issue.message.includes(`«${issue.existingObjectNumber}» (УГ, 2026)`));
+    }
+    const after = await (await call(path(incoming), who)).json();
+    assert.equal(after.committedAt, null);
+    assert.equal((await pool.query("SELECT count(*)::int AS count FROM dna_profiles WHERE user_id=$1 AND internal_number='SYN-NEW'", [users[who].id])).rows[0].count, 0);
+    const exported = await call(path(incoming) + '/export', who, { revision: incoming.revision });
+    assert.equal(exported.status, 200, await exported.clone().text());
+    await exported.arrayBuffer();
+    const patched = await call(path(incoming) + '/rows', who, {
+      revision: incoming.revision, rows: details.map(({ draftRowId }) => ({ draftRowId, included: false }))
+    }, 'PATCH');
+    assert.equal(patched.status, 200, await patched.clone().text());
+    const saved = await commit(await patched.json());
+    assert.equal(saved.status, 200, await saved.clone().text());
+    assert.equal((await saved.json()).ids.length, 3);
   });
   await t.test('Подмена владельца, организации, workspace/draft UUID и checked не разрешает запись', async () => {
     assert.equal((await call('/api/workspace/profiles/' + profile, 'user_analyst', { assignedNumber: 'SYN-forged' }, 'PATCH')).status, 400);
@@ -625,5 +669,66 @@ test('Workspace API: реальные сессии, роли, чужие UUID, l
     }
     assert.equal((await lookup('viewer')).status, 403);
     assert.equal((await call(suggestionPath, 'user_analyst', { prefix: '' })).status, 400);
+  });
+
+  await t.test('Поиск сотрудников по ФИО и регномеру соблюдает границы личного массива и организации', async () => {
+    const { WorkspaceApprovalService } = require('../src/services/workspace/workspaceApprovalService');
+    const service = new WorkspaceApprovalService(pool);
+    async function importStaff(who, profiles) {
+      const { id, revision } = await service.createDraft(users[who], [{
+        originalname: 'SYN-staff-search.xlsx',
+        buffer: createImportWorkbook({
+          profiles: profiles.map(row => ({ year: 2026, expertiseType: 'staff', strData: data, ...row })),
+          loci: Object.keys(data), sourceFormat: 'DNA_IMPORT_V2'
+        })
+      }]);
+      return (await service.commitDraft(users[who], id, revision, randomUUID())).ids;
+    }
+    const [ownId] = await importStaff('user_analyst', [{ objectNumber: '', fullName: 'Учебный Личный Поиск' }]);
+    const publishedIds = await importStaff('admin', [
+      { objectNumber: '00776-G', fullName: 'Учебный Реестр Поиск' },
+      { objectNumber: '', fullName: 'Учебный Безномера Поиск' }
+    ]);
+    const run = await service.fullSearch(users.admin, publishedIds);
+    const { published } = await service.publish(users.admin, publishedIds, run.id);
+    const prefix = '/api/profiles/master-objects/';
+    const search = async (who, term, staff = true) => {
+      const response = await call(prefix + 'search?' + new URLSearchParams({ q: term, ...(staff ? { includeStaff: 'true' } : {}) }), who);
+      assert.equal(response.status, 200);
+      return (await response.json()).objects;
+    };
+    const detail = (who, id) => call(prefix + id + '?includeStaff=true', who);
+    const exportStaff = (who, id) => call(prefix + id + '/export.xlsx?includeStaff=true&panel=A29%2B', who);
+    assert.deepEqual((await search('user_analyst', 'лИчНыЙ')).map(row => row.id), [ownId]);
+    assert.equal((await (await detail('user_analyst', ownId)).json()).object.fullName, 'Учебный Личный Поиск');
+    assert.equal((await detail('admin', ownId)).status, 404);
+    assert.equal((await exportStaff('admin', ownId)).status, 404);
+    const ownFile = await exportStaff('user_analyst', ownId);
+    assert.equal(ownFile.status, 200);
+    assert.match(ownFile.headers.get('content-type'), /spreadsheetml/);
+    await ownFile.arrayBuffer();
+    assert.equal((await search('user_analyst', 'личный', false)).length, 0);
+    assert.equal((await search('admin', 'личный')).length, 0);
+    assert.equal((await search('admin', '00776-G', false)).length, 0);
+    const numbered = (await search('admin', '00776-g')).find(row => row.source === 'staff');
+    const unnamedNumber = (await search('admin', 'безномера')).find(row => row.source === 'staff');
+    assert(published.some(row => row.publishedId === numbered?.id));
+    assert.equal(numbered.fullName, 'Учебный Реестр Поиск');
+    assert.equal(numbered.internal_number, '00776-G');
+    assert.equal(unnamedNumber?.internal_number, null);
+    assert.equal((await (await detail('admin', numbered.id)).json()).object.expertiseType, 'staff');
+    const referenceFile = await exportStaff('admin', numbered.id);
+    assert.equal(referenceFile.status, 200);
+    assert.match(referenceFile.headers.get('content-type'), /spreadsheetml/);
+    await referenceFile.arrayBuffer();
+    for (const who of ['user_analyst', 'department_head', 'viewer', 'foreign']) {
+      assert.equal((await search(who, '00776-G')).length, 0);
+      assert.equal((await detail(who, numbered.id)).status, 404);
+      assert.equal((await exportStaff(who, numbered.id)).status, 404);
+    }
+    // A previous owner retains read access after a role change, but cannot export.
+    await pool.query("UPDATE users SET role='viewer' WHERE id=$1", [users.user_analyst.id]);
+    assert.equal((await detail('user_analyst', ownId)).status, 200);
+    assert.equal((await exportStaff('user_analyst', ownId)).status, 403);
   });
 });

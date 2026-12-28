@@ -1,5 +1,9 @@
 const { objectMetadataIssues } = require('./objectTypes');
 const rowId = row => row.draftRowId || row.id;
+const groupedMessages = new Map([
+  ['DUPLICATE_OBJECT', 'Повтор типа, года и полного номера среди выбранных строк.'],
+  ['OBJECT_ALREADY_IN_WORKSPACE', 'Объекты уже есть в «Моих генотипах».']
+]);
 function getWorkspaceImportIssueContext(row, issue) {
   const location = row.sourceLocation || row.provenance?.location;
   const origins = row.provenance?.alleleOrigins;
@@ -41,7 +45,7 @@ function collectWorkspaceImportIssues(rows, validation) {
     if (!row.included || !issues.length) continue;
     rowCount++;
     for (const issue of issues) {
-      const message = issue.code === 'DUPLICATE_OBJECT' ? 'Повтор типа, года и полного номера среди выбранных строк.' : issue.message;
+      const message = groupedMessages.get(issue.code) ?? issue.message;
       const key = JSON.stringify([issue.code, issue.locus, issue.column, message]);
       if (!groups.has(key)) groups.set(key, { key, message, code: issue.code, locus: issue.locus, column: issue.column, rowIds: new Set(), examples: [] });
       const group = groups.get(key);
@@ -49,7 +53,7 @@ function collectWorkspaceImportIssues(rows, validation) {
       group.rowIds.add(id);
       if (group.examples.length < 3) {
         const { filename, sheet, row: sourceRow, cell } = getWorkspaceImportIssueContext(row, issue);
-        group.examples.push({ id, objectNumber: row.objectNumber || row.fullName || 'Без номера', filename, sheet, row: sourceRow, cell });
+        group.examples.push({ id, objectNumber: issue.existingObjectNumber || row.objectNumber || row.fullName || 'Без номера', filename, sheet, row: sourceRow, cell });
       }
     }
   }

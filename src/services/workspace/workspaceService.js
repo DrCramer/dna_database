@@ -40,7 +40,8 @@ const { getAssignedNumber } = require('../../utils/emergencyAssignedNumber');
 const { normalizeAmelogeninPair } = require('../../utils/alleleTokens');
 const { restoreKnownImportMetadata, restoreImportAmelogenin } = require('../../utils/workspaceImportMetadata');
 const {
-  WORKSPACE_WRITE_ROLES: WRITE_ROLES
+  WORKSPACE_WRITE_ROLES: WRITE_ROLES,
+  expertiseTypeLabel
 } = require('../../utils/objectTypes');
 const MAX_DELETE_PROFILES = 20000;
 const deleteSelectionLimitMessage = `За одно удаление можно выбрать не более ${MAX_DELETE_PROFILES} объектов.`;
@@ -69,6 +70,17 @@ const objectFromDB = p => ({
   analysisRevision: p.analysis_revision,
   provenance: p.provenance || {}
 });
+function existingDraftObjectsError(matches) {
+  const details = matches.map(({ draftRowId, objectNumber, year, expertiseType }) => ({
+    draftRowId,
+    issues: [{
+      code: 'OBJECT_ALREADY_IN_WORKSPACE',
+      existingObjectNumber: objectNumber,
+      message: `В «Моих генотипах» уже есть объект «${objectNumber}» (${expertiseTypeLabel({ expertiseType })}, ${year}).`
+    }]
+  }));
+  return err('В «Моих генотипах» уже есть объекты из выбранных строк.', 409, 'WORKSPACE_IMPORT_DUPLICATES', details);
+}
 class WorkspaceService {
   constructor(databasePool = pool) {
     this.pool = databasePool;
@@ -506,17 +518,33 @@ class WorkspaceService {
       if (d.revision !== revision) throw err('Версия черновика изменилась.', 409);
       const result = this.validateRows(d.rows);
       if (!result.valid) throw err('Исправьте выбранные строки.', 400, 'VALIDATION_FAILED', result.errors);
+      const selected = d.rows.filter(row => row.included);
+      const numbered = selected.filter(row => row.objectNumber);
+      if (numbered.length) {
+        const { rows: matches } = await c.query(`
+SELECT incoming.draft_row_id AS "draftRowId", p.internal_number AS "objectNumber", p.year, p.expertise_type AS "expertiseType"
+FROM unnest($4::uuid[], $5::text[], $6::int[], $7::text[]) AS incoming(draft_row_id, expertise_type, year, object_number)
+JOIN dna_profiles p ON p.expertise_type=incoming.expertise_type AND p.year=incoming.year
+  AND lower(btrim(p.internal_number))=lower(btrim(incoming.object_number))
+WHERE p.workspace_id=$1 AND p.user_id=$2 AND p.organization_id=$3 AND p.is_active=true`,
+        [w.id, user.id, user.organization_id, numbered.map(row => row.draftRowId), numbered.map(row => row.expertiseType),
+          numbered.map(row => row.year), numbered.map(row => row.objectNumber)]);
+        if (matches.length) throw existingDraftObjectsError(matches);
+      }
       const ids = [];
-      for (const row of d.rows.filter(r => r.included)) {
+      for (const row of selected) {
         const id = randomUUID();
-        await c.query(`INSERT INTO dna_profiles(id,user_id,organization_id,workspace_id,year,internal_number,sample_name,str_data,import_format,expertise_type,full_name,registration_number,comment,provenance,file_source)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,'genetic',$9,$10,$11,$12,$13,$14)`, [id, user.id, user.organization_id, w.id, row.year, row.expertiseType === 'staff' && !row.objectNumber ? null : row.objectNumber, row.expertiseType === 'staff' ? row.objectNumber : row.expertiseType === 'chs' && row.assignedNumber ? row.assignedNumber : row.objectNumber.split('-')[0], JSON.stringify(row.strData), row.expertiseType, row.fullName || null, row.expertiseType === 'staff' ? row.objectNumber || null : null, row.comment, JSON.stringify({
+        const { rowCount } = await c.query(`INSERT INTO dna_profiles(id,user_id,organization_id,workspace_id,year,internal_number,sample_name,str_data,import_format,expertise_type,full_name,registration_number,comment,provenance,file_source)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,'genetic',$9,$10,$11,$12,$13,$14)
+ ON CONFLICT (workspace_id,expertise_type,year,lower(btrim(internal_number)))
+ WHERE workspace_id IS NOT NULL AND is_active=true DO NOTHING`, [id, user.id, user.organization_id, w.id, row.year, row.expertiseType === 'staff' && !row.objectNumber ? null : row.objectNumber, row.expertiseType === 'staff' ? row.objectNumber : row.expertiseType === 'chs' && row.assignedNumber ? row.assignedNumber : row.objectNumber.split('-')[0], JSON.stringify(row.strData), row.expertiseType, row.fullName || null, row.expertiseType === 'staff' ? row.objectNumber || null : null, row.comment, JSON.stringify({
           ...row.provenance,
           assignedNumber: getAssignedNumber(row),
           sourceSampleName: row.sourceSampleName,
           importDraftId: d.id,
           draftRowId: row.draftRowId
         }), row.sourceFilename]);
+        if (rowCount === 0) throw existingDraftObjectsError([row]);
         ids.push(id);
       }
       await c.query('UPDATE workspace_import_drafts SET committed_at=now(),commit_key=$1,result_ids=$2 WHERE id=$3', [key, ids, id]);
