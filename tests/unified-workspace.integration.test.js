@@ -890,4 +890,30 @@ test('Единый workspace: импорт, ревизии, поиск, gate, п
     assert.deepEqual((await pool.query('SELECT id,str_data FROM dna_profiles WHERE id=ANY($1::uuid[]) ORDER BY id',[source.ids])).rows,before);
   });
 
+  await t.test('Первая страница пропускает опубликованные профили до применения лимита', async () => {
+    const owner = await user('user_analyst');
+    await load(owner, Array.from({ length: 103 }, (_, i) =>
+      profile('SYN-VISIBLE-' + i, 'ug', { TH01: ['7', '9'] })));
+    const all = (await service.list(owner)).profiles.map(p => p.id);
+    assert.equal(all.length, 103);
+    const publish = async ids => {
+      const search = await service.fullSearch(owner, ids);
+      await publishReady(owner, ids, search.id);
+    };
+
+    await publish(all.slice(0, 52));
+    const first = await service.list(owner, { table: true, firstPage: true });
+    const full = await service.list(owner, { table: true });
+    assert.equal(first.hasMore, true);
+    assert.deepEqual(first.profiles, full.profiles.slice(0, 50));
+    assert.deepEqual(full.profiles.map(p => p.id), all.slice(52));
+
+    await publish(all.slice(52));
+    const empty = await service.list(owner, { table: true, firstPage: true });
+    assert.equal(empty.hasMore, false);
+    assert.deepEqual(empty.profiles, []);
+    assert.deepEqual((await service.list(owner, { table: true })).profiles, []);
+    assert.equal((await service.list(owner)).profiles.length, all.length);
+  });
+
 });

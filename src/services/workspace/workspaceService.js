@@ -117,9 +117,6 @@ class WorkspaceService {
       WHERE ${profileScope} AND x.organization_id=$3
       ORDER BY p.id,x.created_at DESC,x.id DESC
     )`;
-    const publishedFilter = table ? `AND NOT EXISTS (
-      SELECT 1 FROM profile_publications pub WHERE pub.profile_id=p.id AND pub.destination='master' AND NOT pub.rolled_back
-    )` : '';
     const publicationJoin = table
       ? 'LEFT JOIN profile_publications pub ON pub.profile_id=p.id'
       : `LEFT JOIN LATERAL(SELECT x.published_id,x.destination FROM workspace_publications x
@@ -179,8 +176,15 @@ class WorkspaceService {
       WHERE ${runScope}
       ORDER BY sp.profile_id,x.started_at DESC,x.id DESC
     ) s ON s.profile_id=p.id`;
-    const profiles = firstPage ? `(SELECT * FROM dna_profiles p WHERE ${profileScope} ${publishedFilter}
-      ORDER BY p.upload_date,p.id LIMIT ${pageSize + 1})` : 'dna_profiles';
+    // Reuse the same latest publication for visibility and display. A separate
+    // NOT EXISTS can rescan the entire publication list for every hidden row.
+    const profiles = `(SELECT p.*,pub.published_id,pub.destination
+      FROM dna_profiles p
+      ${publicationJoin}
+      WHERE ${profileScope}
+      ${table ? "AND (pub.destination IS DISTINCT FROM 'master' OR pub.rolled_back)" : ''}
+      ${firstPage ? `ORDER BY p.upload_date,p.id LIMIT ${pageSize + 1}` : ''}
+    )`;
     // Keep the legacy-number fallback, but avoid shipping source cell history to the table.
     const provenance = table ? `CASE WHEN p.provenance ? 'assignedNumber'
       THEN jsonb_build_object('assignedNumber',p.provenance->'assignedNumber') ELSE p.provenance END provenance,
@@ -190,19 +194,18 @@ class WorkspaceService {
  CASE WHEN s.proof_revision=p.analysis_revision THEN s.proof_stages END proof_stages,s.completed_at search_completed_at,
  s.workspace_revision run_workspace_revision,s.master_revision,s.staff_revision,`;
     const profileQuery = `${table ? `WITH ${tablePublications}` : ''}
- SELECT p.id,p.internal_number,p.sample_name,p.import_format,p.year,p.expertise_type,p.full_name,p.registration_number,p.comment,p.str_data,p.analysis_revision,${provenance},pub.published_id,pub.destination,
+ SELECT p.id,p.internal_number,p.sample_name,p.import_format,p.year,p.expertise_type,p.full_name,p.registration_number,p.comment,p.str_data,p.analysis_revision,${provenance},p.published_id,p.destination,
  ${fullTable ? '' : proofFields}
  approval.id approval_id,approval.effective_state approval_state,approval.effective_comment decision_comment,approval.effective_decided_at decided_at,approval.submitted_at,approval.decider_name,
  rv.master_revision current_master_revision,rv.staff_revision current_staff_revision
  FROM ${profiles} p JOIN workspace_reference_versions rv ON rv.organization_id=p.organization_id
- ${publicationJoin}
  ${fullTable ? '' : `LEFT JOIN ${proof}`}
  LEFT JOIN LATERAL(SELECT a.id,a.submitted_at,CASE WHEN undo.approval_id IS NULL THEN a.state ELSE 'rolled_back' END effective_state,
    COALESCE(undo.reason,a.decision_comment) effective_comment,COALESCE(undo.rolled_back_at,a.decided_at) effective_decided_at,
    COALESCE(NULLIF(u.display_name,''),u.username) decider_name
    FROM workspace_master_approval_items i JOIN workspace_master_approvals a ON a.id=i.approval_id
    LEFT JOIN workspace_master_rollbacks undo ON undo.approval_id=a.id LEFT JOIN users u ON u.id=COALESCE(undo.rolled_back_by,a.decided_by) WHERE i.profile_id=p.id ORDER BY a.submitted_at DESC,a.id DESC LIMIT 1) approval ON true
- ${firstPage ? '' : `WHERE ${profileScope} ${publishedFilter}`} ORDER BY p.upload_date,p.id`;
+ ORDER BY p.upload_date,p.id`;
     const scope = [w.id, user.id, user.organization_id];
     const rows = fullTable ? await this.transaction(async c => {
       // Fetch both sets in one snapshot without sorting wide genotype rows together with search history.
